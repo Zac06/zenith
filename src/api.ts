@@ -306,5 +306,18 @@ export const conversationMessages = async (me: number, convid: number, timefrom 
 };
 export const sendMessage = async (convid: number, text: string) =>
   (await ws<any[]>("core_message_send_messages_to_conversation", { conversationid: String(convid), "messages[0][text]": text })).map(msg);
+// People you may write to (the site decides who shows up). Someone you already talk to brings that conversation's id;
+// for anyone else it is 0, and Moodle makes the conversation with the first message.
+export const searchPeople = async (me: number, search: string) => {
+  const r = await ws<{ contacts?: any[]; noncontacts?: any[] }>("core_message_message_search_users", { userid: String(me), search, limitnum: "50" });
+  return [...(r.contacts ?? []), ...(r.noncontacts ?? [])].map((u): Conversation => ({
+    id: Number((u.conversations ?? []).find((c: any) => Number(c.type) === 1)?.id) || 0, name: "", type: 1, unread: 0, members: [msgUser(u)],
+  }));
+};
+export const startConversation = async (to: number, text: string) => {
+  const [r] = await ws<any[]>("core_message_send_instant_messages", { "messages[0][touserid]": String(to), "messages[0][text]": text });
+  if (!r || Number(r.msgid) < 0) throw new Error(r?.errormessage || "Moodle refused the message");
+  return Number(r.conversationid) || 0;
+};
 export const markRead = (me: number, convid: number) =>
   ws("core_message_mark_all_conversation_messages_as_read", { userid: String(me), conversationid: String(convid) }).catch(() => {});

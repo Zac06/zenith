@@ -1582,6 +1582,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .setup(|app| {
+            // Font hinting snaps letters to whole pixels vertically: small text comes out stretched upwards and off-centre
+            // until a pinch zoom redraws it. WebKitGTK takes this from the GTK settings; no CSS turns it off.
+            #[cfg(target_os = "linux")]
+            if let Some(s) = gtk::Settings::default() {
+                use gtk::prelude::*;
+                s.set_property("gtk-xft-hinting", 0i32);
+                s.set_property("gtk-xft-hintstyle", "hintnone");
+            }
             #[cfg(any(windows, target_os = "linux"))]
             app.deep_link().register_all()?; // registers zenith:// at runtime (dev + portable builds)
             let handle = app.handle().clone();

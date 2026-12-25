@@ -722,6 +722,18 @@ function ChatPage({ title, id, cmid, courseId, me, site, token, onLink, onClose 
 function MessagesPage({ me, site, onOpen }: { me: number; site: string; onOpen: (c: api.Conversation) => void }) {
   const [convs, setConvs] = useState<api.Conversation[] | null>(null);
   const [err, setErr] = useState("");
+  const [query, setQuery] = useState("");
+  const [people, setPeople] = useState<api.Conversation[] | null>(null);
+  const [findErr, setFindErr] = useState("");
+  const q = query.trim();
+  useEffect(() => {
+    setPeople(null); setFindErr("");
+    if (!q || !me) return;
+    let dead = false;
+    const t = window.setTimeout(() => api.searchPeople(me, q).then((v) => { if (!dead) setPeople(v); })
+      .catch((e) => { if (!dead) setFindErr(api.isOffline() ? "Searching people needs a connection." : String(e).replace(/^Error: /, "")); }), 300);
+    return () => { dead = true; clearTimeout(t); };
+  }, [q, me]);
   const load = useCallback(() => {
     if (!me) return;
     api.conversations(me).then((v) => { setConvs(v); setErr(""); })
@@ -733,8 +745,17 @@ function MessagesPage({ me, site, onOpen }: { me: number; site: string; onOpen: 
     return () => clearInterval(t);
   }, [load]);
   return (<>
-    <div className="bar"><h1>Messages</h1></div>
-    {err && !convs?.length ? <div className="sec pad"><p>{err}</p><button className="primary" onClick={() => api.openWeb(`${site}/message/index.php`)}>Open in browser</button></div>
+    <div className="bar"><h1>Messages</h1><input className="search" type="search" placeholder="Search people…" aria-label="Search people" value={query} onChange={(e) => setQuery(e.target.value)} /></div>
+    {q ? (findErr ? <p className="msg pad" role="alert">{findErr}</p>
+      : !people ? <p className="muted pad">Searching…</p>
+      : !people.length ? <p className="muted pad">Nobody found. Your site may only show people who share a course with you.</p>
+      : <div className="stack"><section className="sec">{people.map((c) => (
+        <button className="item" key={c.members[0].id} onClick={() => onOpen(c)}>
+          <span className="avatar">{initials(c.members[0].fullname)}</span>
+          <span className="grow">{c.members[0].fullname}</span>
+          <Icon n="chev" s={16} />
+        </button>))}</section></div>)
+      : err && !convs?.length ? <div className="sec pad"><p>{err}</p><button className="primary" onClick={() => api.openWeb(`${site}/message/index.php`)}>Open in browser</button></div>
       : !convs ? <p className="muted pad">Loading…</p>
       : !convs.length ? <p className="muted pad">No conversations yet.</p>
       : <div className="stack"><section className="sec">{convs.map((c) => (
@@ -748,6 +769,7 @@ function MessagesPage({ me, site, onOpen }: { me: number; site: string; onOpen: 
 }
 
 function ConversationView({ c, me, site, token, onLink, onBack }: { c: api.Conversation; me: number; site: string; token: string; onLink: (href: string) => void; onBack: () => void }) {
+  const [id, setId] = useState(c.id);   // 0 until the first message to someone new
   const [msgs, setMsgs] = useState<api.Msg[]>([]);
   const [names, setNames] = useState(() => new Map(c.members.map((m) => [m.id, m.fullname] as const)));
   const [text, setText] = useState("");
@@ -758,6 +780,7 @@ function ConversationView({ c, me, site, token, onLink, onBack }: { c: api.Conve
   const box = useRef<HTMLDivElement>(null), atBottom = useRef(true), ta = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    if (!id) { setLoaded(true); return; }
     let dead = false, timer = 0;
     const take = (r: { messages: api.Msg[]; members: api.MsgUser[] }) => {
       if (dead) return;
@@ -765,13 +788,13 @@ function ConversationView({ c, me, site, token, onLink, onBack }: { c: api.Conve
       if (r.messages.length) {
         setMsgs((cur) => api.mergeMsgs(cur, r.messages));
         last.current = Math.max(last.current, ...r.messages.map((m) => m.time));
-        api.markRead(me, c.id);
+        api.markRead(me, id);
       }
     };
     const fetch = (first: boolean) => {
       if (dead || busy.current || document.hidden) return;
       busy.current = true;
-      api.conversationMessages(me, c.id, first ? 0 : last.current)
+      api.conversationMessages(me, id, first ? 0 : last.current)
         .then(take)
         .catch((e) => { if (!dead && first) setNote(api.isOffline() ? "Messages need a connection." : String(e).replace(/^Error: /, "")); })
         .finally(() => { busy.current = false; if (!dead && first) setLoaded(true); });
@@ -779,7 +802,7 @@ function ConversationView({ c, me, site, token, onLink, onBack }: { c: api.Conve
     fetch(true);
     timer = window.setInterval(() => fetch(false), 5000);
     return () => { dead = true; clearInterval(timer); };
-  }, [c.id, me]);
+  }, [id, me]);
 
   useEffect(() => { if (atBottom.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs]);
   useEffect(() => { if (ta.current) growBox(ta.current); }, [text]);
@@ -789,7 +812,8 @@ function ConversationView({ c, me, site, token, onLink, onBack }: { c: api.Conve
     if (!t || sent.current) return;
     sent.current = true; setSending(true); setNote("");
     try {
-      const made = await api.sendMessage(c.id, t);
+      if (!id) { setId(await api.startConversation(c.members[0].id, t)); setText(""); return; }   // the new id loads the message back
+      const made = await api.sendMessage(id, t);
       if (made.length) {
         setMsgs((cur) => api.mergeMsgs(cur, made));
         last.current = Math.max(last.current, ...made.map((m) => m.time));
