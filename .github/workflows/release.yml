@@ -90,7 +90,7 @@ jobs:
       - run: npm run tauri android build -- --apk --target aarch64 --target armv7
       - name: Name the APK
         run: cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "Zenith_${{ github.ref_name }}.apk"
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ github.ref_name }}
           draft: true
@@ -111,7 +111,7 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist
           rm -f dist/SHA256SUMS
           (cd dist && sha256sum * > ../SHA256SUMS)
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ github.ref_name }}
           draft: true
