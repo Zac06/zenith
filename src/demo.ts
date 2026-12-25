@@ -85,6 +85,10 @@ const ws = (fn: string, p: Record<string, string>): unknown => {
       { id: 1, useridfrom: 2, text: "<p>See you at the library?</p>", timecreated: now - 3600 },
       { id: 2, useridfrom: 1, text: "<p>On my way.</p>", timecreated: now - 3500 },
     ] };
+    case "core_message_message_search_users": {
+      const q = (p.search ?? "").toLowerCase(), hit = (u: { fullname: string }) => u.fullname.toLowerCase().includes(q);
+      return { contacts: [{ id: 2, fullname: "Study buddy", conversations: [{ id: 1, type: 1 }] }].filter(hit), noncontacts: [...new Set(c.map((x) => x.teacher))].map((fullname, i) => ({ id: 10 + i, fullname })).filter(hit) }; }
+    case "core_message_send_instant_messages": return [{ msgid: -1, errormessage: "Not available in screenshot mode." }];
     case "core_message_send_messages_to_conversation": return [{ id: 3, useridfrom: 1, text: `<p>${String(p["messages[0][text]"] ?? "")}</p>`, timecreated: now }];
     case "core_message_mark_all_conversation_messages_as_read": return {};
   }

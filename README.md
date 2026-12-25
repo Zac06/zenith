@@ -20,6 +20,8 @@ Codebase documentation: <https://deepwiki.com/Zac06/zenith> (generated from this
 
 <p align="center"><img src="docs/mockup.png" alt="Zenith on a laptop and on an Android phone"></p>
 
+<p align="center"><img src="docs/palettes.png" alt="Zenith in six palettes: Coastal Breeze, Catppuccin Mocha, Rosé Pine Dawn, Tokyo Night, Golden Hour and Dracula"></p>
+
 ## Features
 
 - **Connect to any Moodle site** by entering its address.
@@ -28,13 +30,33 @@ Codebase documentation: <https://deepwiki.com/Zac06/zenith> (generated from this
 - **Course contents**: sections, resources, folders and links. Forums list their latest posts; replies open in the browser.
 - **Assignments**: assignments in a course show their due date. Open one for the description, attachments, submission status and grade, and submit text or files from the app.
 - **Explore**: search all courses on the site by course name, department and teacher, and self-enrol (with an enrolment key if required). Other enrolment methods are finished in the browser.
-- **Downloads**: files are saved to `Downloads/Zenith` (or a folder you choose in Settings), organised by course, and opened with the system default application. On Android they stay in the app's own storage and open in the app you pick. You choose whether to re-download only when Moodle's copy is newer (default), always reuse the saved copy, or always download again.
-- **Settings**: theme (system, light, dark), high contrast, download folder and behaviour, and a list of the files Zenith saved, which you can delete per file, per course or all at once.
+- **Downloads**: files are saved to `Downloads/Zenith` (or a folder you choose in Settings), organised by course, and opened with the system default application. On Android they stay in the app's own storage and open in the app you pick. You choose whether to re-download only when Moodle's copy is newer (default), always reuse the saved copy, or always download again. On the desktop, drag a file from a course, an assignment or the saved list onto another app or folder to copy it there.
+- **Palettes**: 52 light and dark ones, from Zenith's own to Catppuccin, Dracula, Nord, Tokyo Night, Gruvbox, Solarized and Rosé Pine, an accent colour, or your own from a JSON file (see [below](#your-own-palette)).
+- **Settings**: theme (system, light, dark), palettes, high contrast, download folder and behaviour, and a list of the files Zenith saved, which you can delete per file, per course or all at once.
 - **Links**: course links open inside the app; other links open in your browser, already logged in when the site allows it.
 - **Updates:** desktop builds install signed updates in-app (AppImage, Linux `.deb`/`.rpm`, Windows, macOS); Android hands the APK to the system installer. Settings → Updates chooses automatic, ask, or manual.
 - **Android**: the same app on phones and tablets, with a bottom navigation bar on phones, the Android back button, and a launcher icon that matches the desktop app.
 - **First-run setup** for theme and contrast.
 - **Secure token storage** in the OS keychain (macOS Keychain, Windows Credential Manager, Secret Service on Linux), or encrypted with a key in the Android Keystore.
+
+## Your own palette
+
+Settings → Appearance → *Upload palette…* takes a JSON file with a name, a mode (`light` or `dark`) and six colours:
+
+```json
+{
+  "name": "My palette",
+  "mode": "light",
+  "background": "#eceeed",
+  "surface": "#f8f9f8",
+  "text": "#1d2522",
+  "muted": "#5b6762",
+  "border": "#d1d7d4",
+  "accent": "#1f5c4a"
+}
+```
+
+Everything else is derived from these, and text that would be hard to read is adjusted. Uploading the same name and mode again replaces the palette.
 
 ## How it works
 
@@ -83,6 +105,8 @@ The bundler needs a full icon set, including `icon.icns` and `icon.ico`. Generat
 ```bash
 npx tauri icon path/to/icon.png
 ```
+
+The logo's source is `src-tauri/icons/icon.svg`; `docs/icon.svg` and `public/icon.svg` are copies of it, and `tintWindowIcon` in `src/App.tsx` draws the same shape in the palette's colour.
 
 ### Screenshot mode
 
