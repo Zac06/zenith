@@ -9,6 +9,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useCourseStack } from "./courseStack";
 import * as api from "./api";
 import { applyLook, chosen, DARK, mix, MORE, palettes, parsePalette, removePalette, savePalette, tokens, type Mode, type Palette } from "./palettes";
+import { count, langChoice, languages, locale, setLang, tr, why } from "./i18n";
 import logo from "../docs/icon.png";
 
 const P: Record<string, string> = {
@@ -67,11 +68,11 @@ const dragOut = (name: string, get: () => Promise<string | undefined>) => (api.i
     get().then((path) => {
       if (!path) return;
       if (held) return api.dragFile(path);
-      dragNote(name + " is saved. Drag it again to drop it somewhere.");
-    }).catch((err) => dragNote("Couldn't drag the file: " + err));
+      dragNote(tr("{0} is saved. Drag it again to drop it somewhere.", name));
+    }).catch((err) => dragNote(tr("Couldn't drag the file: {0}", why(err))));
   },
 });
-const size = (b: number) => (b > 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB");
+const size = (b: number) => (b > 1e6 ? (b / 1e6).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB");
 const initials = (n: string) =>
   n.split(/[\s\-–]+/).filter((w) => /^\p{L}{3,}/u.test(w)).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || n[0]?.toUpperCase() || "?";
 const tone = (id: number) => `var(--c${id % 6})`;   // one of the palette's six cover colours
@@ -183,16 +184,16 @@ const AccountList = ({ session, onAdd }: { session: api.Session; onAdd: () => vo
     return <button key={a.id} className={on ? "account on" : "account"} aria-current={on || undefined} onClick={() => { if (!on) void api.switchAccount(a.id); }}>
       <span className="avatar">{initials(name ?? host(a.site))}</span><span className="grow"><b>{name ?? host(a.site)}</b>{name && <small>{host(a.site)}</small>}</span>{on && <Icon n="check" />}</button>;
   })}
-  <button className="account" onClick={onAdd}><span className="avatar">+</span><span className="grow">Add an account</span></button>
+  <button className="account" onClick={onAdd}><span className="avatar">+</span><span className="grow">{tr("Add an account")}</span></button>
 </>);
-const FILTERS: [api.Filter, string][] = [["all", "All"], ["inprogress", "In progress"], ["future", "Future"], ["past", "Ended"], ["favourites", "Favourites"], ["hidden", "Hidden"]];
+const FILTERS: [api.Filter, string][] = [["all", tr("All")], ["inprogress", tr("In progress")], ["future", tr("Future")], ["past", tr("Ended")], ["favourites", tr("Favourites")], ["hidden", tr("Hidden")]];
 
 function Login({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
   const [url, setUrl] = useState(""); const [site, setSite] = useState<{ site: string; config: any } | null>(null);
   const [user, setUser] = useState(""); const [pass, setPass] = useState(""); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api.takeSsoError().then((m) => { if (m) { setMsg(m); setBusy(false); } }).catch(() => {});
-    const b = listen<string>("sso-error", (e) => { setMsg(e.payload); setBusy(false); });
+    api.takeSsoError().then((m) => { if (m) { setMsg(why(m)); setBusy(false); } }).catch(() => {});
+    const b = listen<string>("sso-error", (e) => { setMsg(why(e.payload)); setBusy(false); });
     return () => { b.then((f) => f()); };
   }, []);
   const sso = site && (site.config.typeoflogin ?? 1) !== 1;
@@ -200,37 +201,37 @@ function Login({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void
     setMsg(""); setBusy(true);
     try {
       const s = await api.resolveSite(url);
-      if (s.config.typeoflogin === 3) throw new Error("This site signs in inside an embedded browser, which Zenith doesn't support.");
+      if (s.config.typeoflogin === 3) throw new Error(tr("This site signs in inside an embedded browser, which Zenith doesn't support."));
       setSite(s);
-    } catch (e) { setMsg(String(e).replace(/^Error: /, "")); }
+    } catch (e) { setMsg(why(e)); }
     setBusy(false);
   };
   const signIn = async () => {
     setMsg(""); setBusy(true);
-    try { await api.loginPassword(site!.site, user, pass); onDone(); } catch (e) { setMsg(String(e).replace(/^Error: /, "")); }
+    try { await api.loginPassword(site!.site, user, pass); onDone(); } catch (e) { setMsg(why(e)); }
     setBusy(false);
   };
   return (
     <div className="login">
-      <div className="hero"><Arc w={280} /><h1>Zenith</h1><p>Your Moodle™ courses and files, always at hand.</p><p className="legal">Independent app, not affiliated with or endorsed by Moodle. The word Moodle and associated Moodle logos are trademarks or registered trademarks of Moodle Pty Ltd or its related affiliates.</p></div>
+      <div className="hero"><Arc w={280} /><h1>Zenith</h1><p>{tr("Your Moodle™ courses and files, always at hand.")}</p><p className="legal">{tr("Independent app, not affiliated with or endorsed by Moodle. The word Moodle and associated Moodle logos are trademarks or registered trademarks of Moodle Pty Ltd or its related affiliates.")}</p></div>
       <div className="panel">
-        <h2>{site ? site.config.sitename : "Connect to your university"}</h2>
+        <h2>{site ? site.config.sitename : tr("Connect to your university")}</h2>
         {!site ? (<>
-          <label>Moodle address</label>
+          <label>{tr("Moodle address")}</label>
           <input autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} inputMode="url" placeholder="moodle.university.edu" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && connect()} />
-          <button className="primary" disabled={busy || !url} onClick={connect}>{busy ? "Connecting…" : "Continue"}</button>
+          <button className="primary" disabled={busy || !url} onClick={connect}>{busy ? tr("Connecting…") : tr("Continue")}</button>
         </>) : sso ? (<>
-          <p className="muted">You'll sign in through your institution in your browser, then return here.</p>
-          <button className="primary" onClick={() => { setMsg(""); api.startSso(site.site, site.config.wwwroot).then(() => setMsg("Finish signing in in your browser. You can close that tab afterwards.")).catch((e) => setMsg(String(e))); }}>Sign in with your institution</button>
+          <p className="muted">{tr("You'll sign in through your institution in your browser, then return here.")}</p>
+          <button className="primary" onClick={() => { setMsg(""); api.startSso(site.site, site.config.wwwroot).then(() => setMsg(tr("Finish signing in in your browser. You can close that tab afterwards."))).catch((e) => setMsg(why(e))); }}>{tr("Sign in with your institution")}</button>
         </>) : (<>
-          <label>Username</label><input autoCapitalize="none" autoCorrect="off" spellCheck={false} value={user} onChange={(e) => setUser(e.target.value)} />
-          <label>Password</label><input type="password" value={pass} onChange={(e) => setPass(e.target.value)} onKeyDown={(e) => e.key === "Enter" && signIn()} />
-          <button className="primary" disabled={busy || !user || !pass} onClick={signIn}>{busy ? "Signing in…" : "Sign in"}</button>
+          <label>{tr("Username")}</label><input autoCapitalize="none" autoCorrect="off" spellCheck={false} value={user} onChange={(e) => setUser(e.target.value)} />
+          <label>{tr("Password")}</label><input type="password" value={pass} onChange={(e) => setPass(e.target.value)} onKeyDown={(e) => e.key === "Enter" && signIn()} />
+          <button className="primary" disabled={busy || !user || !pass} onClick={signIn}>{busy ? tr("Signing in…") : tr("Sign in")}</button>
         </>)}
-        {site && <button className="ghost" onClick={() => { setSite(null); setMsg(""); }}>Use a different site</button>}
+        {site && <button className="ghost" onClick={() => { setSite(null); setMsg(""); }}>{tr("Use a different site")}</button>}
         {msg && <p className="msg">{msg}</p>}
-        {site && sso && msg && <button className="ghost" onClick={() => api.openExternal(`${site.site}/login/logout.php`)}>Browser says "guests are not allowed"? Reset its Moodle session</button>}
-        {onCancel && <button className="ghost" onClick={onCancel}>Cancel</button>}
+        {site && sso && msg && <button className="ghost" onClick={() => api.openExternal(`${site.site}/login/logout.php`)}>{tr("Browser says \"guests are not allowed\"? Reset its Moodle session")}</button>}
+        {onCancel && <button className="ghost" onClick={onCancel}>{tr("Cancel")}</button>}
       </div>
     </div>
   );
@@ -276,13 +277,13 @@ function Html({ html, site, token, onLink }: { html: string; site: string; token
     onClick={(e) => { const a = (e.target as HTMLElement).closest("a"); if (!a) return; e.preventDefault(); const h = a.getAttribute("href"); if (h && !h.startsWith("#")) onLink(h); }} />;   // ids are stripped, so a #link has nowhere to go
 }
 
-const SUBMISSION: Record<string, string> = { new: "Not submitted", draft: "Draft, not submitted yet", submitted: "Submitted", reopened: "Reopened for a new attempt" };
+const SUBMISSION: Record<string, string> = { new: tr("Not submitted"), draft: tr("Draft, not submitted yet"), submitted: tr("Submitted"), reopened: tr("Reopened for a new attempt") };
 // Moodle sends restriction messages as HTML
 const plain = (h: string) => new DOMParser().parseFromString(h, "text/html").body.textContent?.replace(/\s+/g, " ").trim() ?? "";
 // An answer as editable text: line breaks survive, formatting does not.
 const toText = (h: string) => (new DOMParser().parseFromString(h.replace(/<br\s*\/?>|<\/(p|div|li|h[1-6])>/gi, "$&\n"), "text/html").body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
 if (import.meta.env.DEV) console.assert(toText("<p>one</p><p>two<br>three &lt; four</p>") === "one\ntwo\nthree < four");
-const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const when = (t: number) => new Date(t * 1000).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
 
 const pluginOn = (a: api.Assign, what: "file" | "onlinetext") => {
   // Moodle reports submission plugins with plugin = "file" / "onlinetext" (subtype is "assignsubmission").
@@ -296,7 +297,7 @@ function AssignRow({ a, site, token, onLink, getFile, onSubmitted, onOpen, page,
   const [text, setText] = useState(""); const [loadedText, setLoadedText] = useState(""); const [picked, setPicked] = useState<string[]>([]); const [saving, setSaving] = useState(false); const [msg, setMsg] = useState(""); const [agreed, setAgreed] = useState(false);
   // Moodle returns the answer as formatted HTML; edit it as plain text and only send it back when changed,
   // so attaching a file to an existing answer never flattens it. shortcut: rich formatting is lost on edit.
-  const load = () => api.assignStatus(a.id).then((s) => { setSt(s); const t = toText(s.text ?? ""); setText(t); setLoadedText(t); setErr(""); }).catch((e) => setErr(String(e)));
+  const load = () => api.assignStatus(a.id).then((s) => { setSt(s); const t = toText(s.text ?? ""); setText(t); setLoadedText(t); setErr(""); }).catch((e) => setErr(why(e)));
   const expanded = page || isOpen;
   const toggle = () => { if (page) return; if (onOpen) { onOpen(); return; } setOpen(!isOpen); if (!isOpen && !st) load(); };
   useEffect(() => { if (page && !st) load(); }, [page]);
@@ -307,10 +308,10 @@ function AssignRow({ a, site, token, onLink, getFile, onSubmitted, onOpen, page,
   const needsAgree = a.requiresubmissionstatement === 1 && !agreed;
   const choose = async () => {
     try {
-      const p = await open({ multiple: true, title: "Attach files" });
+      const p = await open({ multiple: true, title: tr("Attach files") });
       const paths = typeof p === "string" ? [p] : p ?? [];
       setPicked([...picked, ...paths]);
-    } catch (e) { setMsg(String(e)); }
+    } catch (e) { setMsg(why(e)); }
   };
   // Files dropped over the attachment area are attached exactly like ones picked in the dialog.
   // Tauri handles the native drag itself (the WebView never sees HTML5 drops), so listen to its events.
@@ -342,8 +343,8 @@ function AssignRow({ a, site, token, onLink, getFile, onSubmitted, onOpen, page,
   const done = st?.submission === "submitted";
   const idle = !dirty && (!drafts || done);   // nothing to save and nothing left to submit
   const send = async (graded: boolean) => {
-    if ((graded || !drafts) && needsAgree) { setMsg("Accept the submission statement before submitting."); return; }
-    if (!pluginOn(a, "onlinetext") && !picked.length && !st?.files?.length) { setMsg("Choose at least one file to submit."); return; }
+    if ((graded || !drafts) && needsAgree) { setMsg(tr("Accept the submission statement before submitting.")); return; }
+    if (!pluginOn(a, "onlinetext") && !picked.length && !st?.files?.length) { setMsg(tr("Choose at least one file to submit.")); return; }
     setSaving(true); setMsg("");
     const submitting = graded || !drafts;
     try {
@@ -357,53 +358,53 @@ function AssignRow({ a, site, token, onLink, getFile, onSubmitted, onOpen, page,
       // without drafts, saving already submits; with drafts a separate "submit for grading" step is needed
       if (graded && !done) await api.submitForGrading(a.id, agreed);
       await load(); setPicked([]);
-      setMsg(submitting ? "Submitted for grading." : "Saved.");
+      setMsg(submitting ? tr("Submitted for grading.") : tr("Saved."));
       if (submitting) onSubmitted?.();
     } catch (e) {
-      const m = String(e).replace(/^Error: /, "");
-      setMsg(/accessexception/i.test(m) ? "Your Moodle site does not allow this submission from the app. Use Open in browser below." : m);
+      const m = why(e);
+      setMsg(/accessexception/i.test(m) ? tr("Your Moodle site does not allow this submission from the app. Use Open in browser below.") : m);
     }
     setSaving(false);
   };
   return (<>
-    {page && <div className="bar"><button className="icon" onClick={onClose} title="Back"><Icon n="back" /></button><h1>{a.name}</h1></div>}
+    {page && <div className="bar"><button className="icon" onClick={onClose} title={tr("Back")}><Icon n="back" /></button><h1>{a.name}</h1></div>}
     {!page && <button className="item" onClick={toggle}>
       <span className="ico"><Icon n={locked ? "lock" : "check"} /></span>
-      <span className="grow">{a.name}{locked && <small>Locked until {when(a.allowsubmissionsfromdate)}</small>}<small>{a.duedate ? (late ? "Was due " : "Due ") + when(a.duedate) : "No due date"}</small></span>
+      <span className="grow">{a.name}{locked && <small>{tr("Locked until {0}", when(a.allowsubmissionsfromdate))}</small>}<small>{a.duedate ? tr(late ? "Was due {0}" : "Due {0}", when(a.duedate)) : tr("No due date")}</small></span>
       <span className={expanded ? "chev" : "chev shut"}><Icon n="chev" /></span>
     </button>}
     {expanded && <div className={page ? "summary pagebody" : "summary"}>
       {hasContent(a.intro) && <Html site={site} html={a.intro!} token={token} onLink={onLink} />}
       {!!a.introattachments?.length && <>
-        <h4 className="subhead">Files from your teacher</h4>
+        <h4 className="subhead">{tr("Files from your teacher")}</h4>
         <div className="joinrow">{a.introattachments.map((f) => <button className="btn" key={f.filename} {...dragOut(f.filename, () => getFile({ ...f, type: "file" }, false))} onClick={() => getFile({ ...f, type: "file" })}>{f.filename}</button>)}</div>
       </>}
-      <h4 className="subhead">Your submission</h4>
-      <p className="status">{err ? "Status unavailable: " + err : st ? <span className={done ? "chip" : "chip off"}>{SUBMISSION[st.submission] ?? st.submission}</span> : "Loading status…"}{st?.grade ? <span> Grade {st.grade}</span> : null}</p>
+      <h4 className="subhead">{tr("Your submission")}</h4>
+      <p className="status">{err ? tr("Status unavailable: {0}", err) : st ? <span className={done ? "chip" : "chip off"}>{SUBMISSION[st.submission] ?? st.submission}</span> : tr("Loading status…")}{st?.grade ? <span> {tr("Grade {0}", st.grade)}</span> : null}</p>
       {!!st?.files?.length && <div className="joinrow">{st.files.map((f) => <button className="btn" key={f.fileurl} {...dragOut(f.filename, () => getFile({ ...f, type: "file" }, false))} onClick={() => getFile({ ...f, type: "file" })}>{f.filename}</button>)}</div>}
       {!locked && canEdit && st && (pluginOn(a, "file") || pluginOn(a, "onlinetext")) && (
         <div className="submit">
-          {pluginOn(a, "onlinetext") && <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Write your answer…" rows={5} />}
+          {pluginOn(a, "onlinetext") && <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={tr("Write your answer…")} rows={5} />}
           {pluginOn(a, "file") && <div className={"drop" + (dragging ? " on" : "")} ref={zoneRef}>
-            <span>{dragging ? "Drop to attach" : "Drag files here"}</span>
-            <button className="btn" onClick={choose}>Attach files…</button>
+            <span>{dragging ? tr("Drop to attach") : tr("Drag files here")}</span>
+            <button className="btn" onClick={choose}>{tr("Attach files…")}</button>
             {picked.length > 0 && <div className="joinrow">{picked.map((p) => <span className="chip file" key={p}>
-              <button title={p} onClick={() => api.openPicked(p).catch((e) => setMsg(String(e).replace(/^Error: /, "")))}>{p.split(/[\\/]/).pop()}</button>
-              <button title="Remove" aria-label={"Remove " + p} onClick={() => setPicked(picked.filter((x) => x !== p))}><Icon n="x" s={12} /></button>
+              <button title={p} onClick={() => api.openPicked(p).catch((e) => setMsg(why(e)))}>{p.split(/[\\/]/).pop()}</button>
+              <button title={tr("Remove")} aria-label={tr("Remove {0}", p)} onClick={() => setPicked(picked.filter((x) => x !== p))}><Icon n="x" s={12} /></button>
             </span>)}</div>}
           </div>}
-          {picked.length > 0 && <small className="muted">The attached files replace any files already submitted. Leave this empty to keep them.</small>}
+          {picked.length > 0 && <small className="muted">{tr("The attached files replace any files already submitted. Leave this empty to keep them.")}</small>}
           {a.requiresubmissionstatement === 1 && <div className="joinrow">
-            <label className="agree"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> I accept the submission statement.</label>
-            <button className="btn" onClick={() => api.openWeb(`${site}/mod/assign/view.php?id=${a.cmid}&action=${drafts ? "submit" : "editsubmission"}`)}>Read the statement</button>
+            <label className="agree"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> {tr("I accept the submission statement.")}</label>
+            <button className="btn" onClick={() => api.openWeb(`${site}/mod/assign/view.php?id=${a.cmid}&action=${drafts ? "submit" : "editsubmission"}`)}>{tr("Read the statement")}</button>
           </div>}
           <div className="joinrow">
-            {drafts && <button className="btn" disabled={saving} onClick={() => send(false)}>{saving ? "Working…" : "Save draft"}</button>}
-            <button className="primary" disabled={saving || needsAgree || idle} onClick={() => send(drafts)}>{saving ? "Working…" : drafts ? "Submit for grading" : done ? "Update submission" : "Submit"}</button>
+            {drafts && <button className="btn" disabled={saving} onClick={() => send(false)}>{saving ? tr("Working…") : tr("Save draft")}</button>}
+            <button className="primary" disabled={saving || needsAgree || idle} onClick={() => send(drafts)}>{saving ? tr("Working…") : drafts ? tr("Submit for grading") : done ? tr("Update submission") : tr("Submit")}</button>
           </div>
-          {msg && <p className={/^(Saved|Submitted)/.test(msg) ? "muted" : "msg"}>{msg}</p>}
+          {msg && <p className={msg === tr("Saved.") || msg === tr("Submitted for grading.") ? "muted" : "msg"}>{msg}</p>}
         </div>)}
-      {!locked && <button className="btn" onClick={() => api.openWeb(`${site}/mod/assign/view.php?id=${a.cmid}`)}>Open in browser</button>}
+      {!locked && <button className="btn" onClick={() => api.openWeb(`${site}/mod/assign/view.php?id=${a.cmid}`)}>{tr("Open in browser")}</button>}
     </div>}
   </>);
 }
@@ -417,7 +418,7 @@ function CourseView({ c, site, token, dir, notify, onLink, onHtml, onForum, onCh
     const key = "contents:" + c.id, cached = cacheGet<api.Section[]>(key);
     if (api.isOffline() && cached) { setSecs(cached); return; }
     api.courseContents(c.id).then((s) => { setSecs(s); cacheSet(key, s); })
-      .catch((e) => { if (cached && !authError(e)) setSecs(cached); else setErr(!api.isOffline() || authError(e) ? String(e) : "You're offline and this course hasn't been opened in the app before."); });
+      .catch((e) => { if (cached && !authError(e)) setSecs(cached); else setErr(!api.isOffline() || authError(e) ? why(e) : tr("You're offline and this course hasn't been opened in the app before.")); });
   }, [c.id]);
   const course = c.shortname || c.fullname;
   const [assigns, setAssigns] = useState<Map<number, api.Assign>>(new Map());   // by course-module id; empty if the site hides the function
@@ -444,23 +445,23 @@ function CourseView({ c, site, token, dir, notify, onLink, onHtml, onForum, onCh
     // a Moodle-hosted HTML resource is a page, not a bare file: show it in the app with its pictures and links intact.
     // "download only" still saves the raw file.
     if (open && isHtmlFile(f) && sameOrigin(site, f.fileurl)) { onHtml(f.filename, webserviceUrl(new URL(f.fileurl, site))); return; }
-    if (api.isOffline() && !saved.has(key)) { notify(f.filename + " isn't downloaded yet — connect to the internet to get it."); return; }
-    if (!quiet) notify((open ? (force ? "Downloading " : "Opening ") : "Downloading ") + f.filename + "…");
+    if (api.isOffline() && !saved.has(key)) { notify(tr("{0} isn't downloaded yet — connect to the internet to get it.", f.filename)); return; }
+    if (!quiet) notify(tr(open && !force ? "Opening {0}…" : "Downloading {0}…", f.filename));
     dlBusy.current.add(key);
     const id = Date.now() + "-" + Math.random().toString(36).slice(2);
     if (!quiet || !saved.has(key)) setDl({ id, name: f.filename, done: 0, total: null });
     try {
       const r = await api.download(id, f.fileurl, dir ?? "", folder, f.filename, dlMode, f.timemodified, force, open);   // empty dir = default folder; changing it is done in Settings
-      if (!quiet) notify((r.reused ? (open ? "Opened saved copy of " : "Already saved: ") : "Downloaded ") + f.filename);
+      if (!quiet) notify(tr(r.reused ? (open ? "Opened saved copy of {0}" : "Already saved: {0}") : "Downloaded {0}", f.filename));
       refreshSaved();
       return r.path;
-    } catch (e) { notify("Download failed: " + (api.isOffline() ? "you're offline." : e)); }
+    } catch (e) { notify(tr("Download failed: {0}", api.isOffline() ? tr("you're offline.") : why(e))); }
     finally { dlBusy.current.delete(key); setTimeout(() => setDl((d) => (d?.id === id ? null : d)), 400); }
   };
   if (err) return (
-    <div className="sec pad"><p>{!api.isOffline() ? "This course can't be shown in the app (you may not be enrolled)." : "You're offline and this course hasn't been saved yet."}</p>{!api.isOffline() && <small>{err}</small>}<br />
-      <button className="primary" onClick={() => api.openWeb(`${site}/course/view.php?id=${c.id}`)}>Open in browser</button></div>);
-  if (!secs) return <div className="muted pad">Loading course…</div>;
+    <div className="sec pad"><p>{!api.isOffline() ? tr("This course can't be shown in the app (you may not be enrolled).") : tr("You're offline and this course hasn't been saved yet.")}</p>{!api.isOffline() && <small>{err}</small>}<br />
+      <button className="primary" onClick={() => api.openWeb(`${site}/course/view.php?id=${c.id}`)}>{tr("Open in browser")}</button></div>);
+  if (!secs) return <div className="muted pad">{tr("Loading course…")}</div>;
   // Moodle 4.5+ subsections: the activity sits in its parent section, its content is an extra
   // "delegated" section at the end of the list. Nest it back in place instead of listing it separately.
   const delegated = new Map<number, api.Section>();
@@ -481,19 +482,19 @@ function CourseView({ c, site, token, dir, notify, onLink, onHtml, onForum, onCh
     }
     if (m.uservisible === false) return (   // access restriction: show why, and until when if Moodle says
       <div className="item locked" key={m.id}><span className="ico"><Icon n="lock" /></span>
-        <span className="grow">{m.name}<small>Locked</small>{m.availabilityinfo && <small>{plain(m.availabilityinfo)}</small>}</span></div>);
+        <span className="grow">{m.name}<small>{tr("Locked")}</small>{m.availabilityinfo && <small>{plain(m.availabilityinfo)}</small>}</span></div>);
     const a = m.modname === "assign" ? assigns.get(m.id) : undefined;
     if (a) return <AssignRow key={m.id} a={a} site={site} token={token} onLink={onLink} getFile={(f, open = true) => getFile(f, false, m.id, open, !open)} onSubmitted={onSubmitted} onOpen={assignPages ? () => onAssign(a, course, m.id) : undefined} />;
     if (m.modname === "forum" && m.instance) return (
       <button className="item" key={m.id} onClick={() => onForum(m.name, m.instance!)}>
         <span className="ico"><Icon n="chat" /></span>
-        <span className="grow">{m.name}<small>latest posts · replies open in your browser</small></span>
+        <span className="grow">{m.name}<small>{tr("latest posts · replies open in your browser")}</small></span>
         <Icon n="chev" s={16} />
       </button>);
     if (m.modname === "chat" && m.instance) return (
       <button className="item" key={m.id} onClick={() => onChat(m.name, m.instance!, m.id, c.id)}>
         <span className="ico"><Icon n="chat" /></span>
-        <span className="grow">{m.name}<small>live chat</small></span>
+        <span className="grow">{m.name}<small>{tr("live chat")}</small></span>
         <Icon n="chev" s={16} />
       </button>);
     const files = (m.contents ?? []).filter((f) => f.type === "file");
@@ -505,30 +506,30 @@ function CourseView({ c, site, token, dir, notify, onLink, onHtml, onForum, onCh
           onMouseDown={(e) => { if (middleDownload && e.button === 1) e.preventDefault(); }}   // no autoscroll
           onAuxClick={(e) => { if (middleDownload && e.button === 1) getFile(f, false, m.id, false); }}>
           <span className="ico"><Icon n={modIcon(m.modname)} /></span>
-          <span className="grow">{m.modname === "folder" ? `${m.name} / ${f.filename}` : m.name}<small>{f.filename} · {size(f.filesize)}{isSaved ? " · saved" : ""}{isLast ? " · last opened" : ""}</small></span>
-          <button className="icon" title="Options" onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu({ f, g: m.id, path: savedPath, x: window.innerWidth - r.right, y: r.bottom + 4 }); }}><Icon n="dots" /></button>
+          <span className="grow">{m.modname === "folder" ? `${m.name} / ${f.filename}` : m.name}<small>{f.filename} · {size(f.filesize)}{isSaved ? " · " + tr("saved") : ""}{isLast ? " · " + tr("last opened") : ""}</small></span>
+          <button className="icon" title={tr("Options")} onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); setMenu({ f, g: m.id, path: savedPath, x: window.innerWidth - r.right, y: r.bottom + 4 }); }}><Icon n="dots" /></button>
         </div>);
     });
     const isUrl = m.modname === "url"; const target = isUrl ? m.contents?.[0]?.fileurl ?? m.url : m.url ?? `${site}/mod/${m.modname}/view.php?id=${m.id}`;
     return (
       <button className="item" key={m.id} onClick={() => target && onLink(target)}>
-        <span className="ico"><Icon n={modIcon(m.modname)} /></span><span className="grow">{m.name}<small>{isUrl ? "link" : m.modname + " · opens in browser"}</small></span><Icon n="link" s={16} />
+        <span className="ico"><Icon n={modIcon(m.modname)} /></span><span className="grow">{m.name}<small>{isUrl ? tr("link") : tr("{0} · opens in browser", m.modname)}</small></span><Icon n="link" s={16} />
       </button>);
   });
   return (<div className="stack">{secs.filter((s) => !s.component && (s.modules.length || hasContent(s.summary))).map((s) => (
     <section className="sec" key={s.id}>
       <button className="sechead" onClick={() => toggle(s.id)}>
-        <span>{s.name || "General"}</span><span className={closed[s.id] ? "chev shut" : "chev"}><Icon n="chev" /></span>
+        <span>{s.name || tr("General")}</span><span className={closed[s.id] ? "chev shut" : "chev"}><Icon n="chev" /></span>
       </button>
       {!closed[s.id] && hasContent(s.summary) && <div className="summary"><Html site={site} html={s.summary!} token={token} onLink={onLink} /></div>}
       {!closed[s.id] && renderMods(s.modules)}
     </section>))}
     {menu && <div className="menu" style={{ position: "fixed", top: menu.y, right: menu.x }} onClick={(e) => e.stopPropagation()}>
-      <button onClick={() => getFile(menu.f, false, menu.g, false)}><Icon n="down" s={16} />Download only</button>
-      {isHtmlFile(menu.f) && sameOrigin(site, menu.f.fileurl) && <button onClick={() => { setMenu(null); api.openWeb(menu.f.fileurl); }}><Icon n="ext" s={16} />Open in browser</button>}
+      <button onClick={() => getFile(menu.f, false, menu.g, false)}><Icon n="down" s={16} />{tr("Download only")}</button>
+      {isHtmlFile(menu.f) && sameOrigin(site, menu.f.fileurl) && <button onClick={() => { setMenu(null); api.openWeb(menu.f.fileurl); }}><Icon n="ext" s={16} />{tr("Open in browser")}</button>}
       {menu.path && <>
-        <button className="desk" onClick={() => { setMenu(null); api.revealFile(menu.path!).catch((e) => notify(String(e))); }}><Icon n="folder" s={16} />Show in folder</button>
-        <button onClick={() => getFile(menu.f, true, menu.g)}><Icon n="down" s={16} />Download again</button>
+        <button className="desk" onClick={() => { setMenu(null); api.revealFile(menu.path!).catch((e) => notify(why(e))); }}><Icon n="folder" s={16} />{tr("Show in folder")}</button>
+        <button onClick={() => getFile(menu.f, true, menu.g)}><Icon n="down" s={16} />{tr("Download again")}</button>
       </>}</div>}
   </div>);
 }
@@ -539,13 +540,13 @@ function HtmlPage({ title, url, site, token, onLink, onClose }: { title: string;
     const key = "html:" + url, cached = cacheGet<string>(key);
     if (api.isOffline() && cached !== undefined) { setBody(cached); return; }
     api.fetchContent(url).then((h) => { setBody(h); cacheSet(key, h); })
-      .catch((e) => { if (cached !== undefined) setBody(cached); else setErr(!api.isOffline() ? String(e) : "You're offline and this page hasn't been opened before."); });
+      .catch((e) => { if (cached !== undefined) setBody(cached); else setErr(!api.isOffline() ? why(e) : tr("You're offline and this page hasn't been opened before.")); });
   }, [url]);
   const html = useMemo(() => (body === null ? "" : absolutise(body, url)), [body, url]);
   return (<>
     <div className="bar"><button className="icon" onClick={onClose}><Icon n="back" /></button><h1>{title}</h1></div>
-    {err ? <div className="sec pad"><p>{err}</p><button className="primary" onClick={() => api.openWeb(url)}>Open in browser</button></div>
-      : body === null ? <p className="muted pad">Loading…</p>
+    {err ? <div className="sec pad"><p>{err}</p><button className="primary" onClick={() => api.openWeb(url)}>{tr("Open in browser")}</button></div>
+      : body === null ? <p className="muted pad">{tr("Loading…")}</p>
       : <section className="sec"><div className="summary"><Html site={site} html={html} token={token} onLink={onLink} /></div></section>}
   </>);
 }
@@ -556,18 +557,18 @@ function ForumPage({ title, id, site, token, onLink, onClose }: { title: string;
     const key = "forum:" + id, cached = cacheGet<api.Discussion[]>(key);
     if (api.isOffline() && cached) { setList(cached); return; }
     api.forumDiscussions(id).then((d) => { setList(d); cacheSet(key, d); })
-      .catch((e) => { if (cached) setList(cached); else setErr(!api.isOffline() ? String(e) : "You're offline and these announcements haven't been opened before."); });
+      .catch((e) => { if (cached) setList(cached); else setErr(!api.isOffline() ? why(e) : tr("You're offline and these announcements haven't been opened before.")); });
   }, [id]);
   return (<>
     <div className="bar"><button className="icon" onClick={onClose}><Icon n="back" /></button><h1>{title}</h1></div>
-    {err ? <div className="sec pad"><p>{err}</p><button className="primary" onClick={() => api.openWeb(`${site}/mod/forum/view.php?f=${id}`)}>Open in browser</button></div>
-      : !list ? <p className="muted pad">Loading…</p>
-      : !list.length ? <p className="muted pad">Nothing has been posted here yet.</p>
+    {err ? <div className="sec pad"><p>{err}</p><button className="primary" onClick={() => api.openWeb(`${site}/mod/forum/view.php?f=${id}`)}>{tr("Open in browser")}</button></div>
+      : !list ? <p className="muted pad">{tr("Loading…")}</p>
+      : !list.length ? <p className="muted pad">{tr("Nothing has been posted here yet.")}</p>
       : <div className="stack">{list.map((d) => (
         <section className="sec" key={d.id}>
-          <div className="sechead static"><span>{d.subject}</span><small>{[d.author, d.created ? when(d.created) : "", d.replies ? `${d.replies} repl${d.replies === 1 ? "y" : "ies"}` : ""].filter(Boolean).join(" · ")}</small></div>
+          <div className="sechead static"><span>{d.subject}</span><small>{[d.author, d.created ? when(d.created) : "", d.replies ? count(d.replies, "1 reply", "{0} replies") : ""].filter(Boolean).join(" · ")}</small></div>
           {d.message && <div className="summary"><Html site={site} html={d.message} token={token} onLink={onLink} /></div>}
-          <div className="summary"><button className="btn" onClick={() => api.openWeb(`${site}/mod/forum/discuss.php?d=${d.id}`)}>{d.replies ? "Read the replies" : "Open in browser"}</button></div>
+          <div className="summary"><button className="btn" onClick={() => api.openWeb(`${site}/mod/forum/discuss.php?d=${d.id}`)}>{d.replies ? tr("Read the replies") : tr("Open in browser")}</button></div>
         </section>))}</div>}
   </>);
 }
@@ -585,7 +586,7 @@ function EmojiPicker({ onPick }: { onPick: (e: string) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="emojiwrap">
-      <button className="icon" type="button" title="Emoji" aria-label="Emoji" onClick={() => setOpen((v) => !v)}><Icon n="smile" /></button>
+      <button className="icon" type="button" title={tr("Emoji")} aria-label={tr("Emoji")} onClick={() => setOpen((v) => !v)}><Icon n="smile" /></button>
       {open && <div className="emojis">{EMOJI.map((e) => <button key={e} type="button" onClick={() => onPick(e)}>{e}</button>)}</div>}
     </div>
   );
@@ -626,7 +627,7 @@ function ChatPage({ title, id, cmid, courseId, me, site, token, onLink, onClose 
         // silence ends the room session; logging in again gives a new one and the next tick fetches
         if (!dead) setOnline(false);
         try { sid.current = await api.chatLogin(id); last.current = 0; if (!dead) setOnline(true); }
-        catch { if (!dead) { setOnline(false); setNote(api.isOffline() ? "You're offline." : "Reconnecting…"); } }
+        catch { if (!dead) { setOnline(false); setNote(api.isOffline() ? tr("You're offline.") : tr("Reconnecting…")); } }
       } finally { quiet.current = false; }
     };
     refresh.current = () => void poll();
@@ -636,7 +637,7 @@ function ChatPage({ title, id, cmid, courseId, me, site, token, onLink, onClose 
       sid.current = v; setOnline(true); setNote("");
       void poll();
       timer = window.setInterval(poll, 4000);
-    }).catch((e) => { if (!dead) setErr(api.isOffline() ? "Chat needs a connection." : String(e).replace(/^Error: /, "")); });
+    }).catch((e) => { if (!dead) setErr(api.isOffline() ? tr("Chat needs a connection.") : why(e)); });
     return () => { dead = true; clearInterval(timer); sid.current = null; };
   }, [id]);
 
@@ -653,7 +654,7 @@ function ChatPage({ title, id, cmid, courseId, me, site, token, onLink, onClose 
   useEffect(() => { if (ta.current) growBox(ta.current); }, [text]);
   useEffect(() => {
     if (tab !== "history" || sessions !== null) return;
-    api.chatSessions(id).then(setSessions).catch((e) => { setSessions([]); setHistErr(String(e).replace(/^Error: /, "")); });
+    api.chatSessions(id).then(setSessions).catch((e) => { setSessions([]); setHistErr(why(e)); });
   }, [tab, id, sessions]);
 
   const send = async () => {
@@ -671,7 +672,7 @@ function ChatPage({ title, id, cmid, courseId, me, site, token, onLink, onClose 
       }
       setText(""); last.current = 0; refresh.current();
     } catch (e) {
-      setNote(String(e).replace(/^Error: /, ""));
+      setNote(why(e));
     } finally { inFlight.current = false; setSending(false); }
   };
   const pickEmoji = (e: string) => {
@@ -682,56 +683,56 @@ function ChatPage({ title, id, cmid, courseId, me, site, token, onLink, onClose 
   const openHistory = (s: api.ChatSession) => {
     setOpenSession(s); setHistMsgs(null); setHistErr("");
     api.chatSessionMessages(id, s.start, s.end).then(setHistMsgs)
-      .catch((e) => { setHistMsgs([]); setHistErr(String(e).replace(/^Error: /, "")); });
+      .catch((e) => { setHistMsgs([]); setHistErr(why(e)); });
   };
   const row = (m: api.ChatMessage, raw = false) => {
     if (m.system) return <div className="chatmsg sys" key={m.id}>{plain(m.message)}</div>;
     const mine = m.userid === me;
     return (
       <div className={"chatmsg" + (mine ? " mine" : "")} key={m.id}>
-        {!mine && <b>{names.get(m.userid) ?? "User " + m.userid}</b>}
+        {!mine && <b>{names.get(m.userid) ?? tr("User {0}", m.userid)}</b>}
         {/* live messages arrive formatted; past-session rows come as raw text (a Moodle quirk) */}
         {raw ? <div className="bubble raw">{m.message}</div> : <div className="bubble"><Html site={site} html={m.message} token={token} onLink={onLink} /></div>}
-        <small>{m.timestamp ? new Date(m.timestamp * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : ""}</small>
+        <small>{m.timestamp ? new Date(m.timestamp * 1000).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) : ""}</small>
       </div>
     );
   };
 
   return (<div className="chatpage">
     <div className="bar">
-      <button className="icon" onClick={onClose} title="Back"><Icon n="back" /></button><h1>{title}</h1>
-      <span className={"chaton" + (online ? " on" : "")}>{err ? "Unavailable" : online ? "Connected" : api.isOffline() ? "Offline" : "Connecting…"}</span>
+      <button className="icon" onClick={onClose} title={tr("Back")}><Icon n="back" /></button><h1>{title}</h1>
+      <span className={"chaton" + (online ? " on" : "")}>{err ? tr("Unavailable") : online ? tr("Connected") : api.isOffline() ? tr("Offline") : tr("Connecting…")}</span>
     </div>
-    {err ? <div className="sec pad"><p>{err}</p><button className="primary" onClick={() => api.openWeb(`${site}/mod/chat/view.php?id=${cmid}`)}>Open in browser</button></div> : <>
+    {err ? <div className="sec pad"><p>{err}</p><button className="primary" onClick={() => api.openWeb(`${site}/mod/chat/view.php?id=${cmid}`)}>{tr("Open in browser")}</button></div> : <>
       <div className="tabs">
-        <button className={tab === "chat" ? "tab on" : "tab"} onClick={() => setTab("chat")}>Chat</button>
-        <button className={tab === "history" ? "tab on" : "tab"} onClick={() => setTab("history")}>Past sessions</button>
+        <button className={tab === "chat" ? "tab on" : "tab"} onClick={() => setTab("chat")}>{tr("Chat")}</button>
+        <button className={tab === "history" ? "tab on" : "tab"} onClick={() => setTab("history")}>{tr("Past sessions")}</button>
       </div>
       {tab === "chat" ? <div className="chatfill">
         <div className="msgs" ref={box} onScroll={() => { const el = box.current; if (el) atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
-          {!msgs.length && <p className="muted">{online ? "No messages yet. Say hello." : "Connecting…"}</p>}
+          {!msgs.length && <p className="muted">{online ? tr("No messages yet. Say hello.") : tr("Connecting…")}</p>}
           {msgs.map((m) => row(m))}
         </div>
         {note && <p className="muted small2">{note}</p>}
         <div className="composer">
-          <textarea ref={ta} rows={1} value={text} placeholder="Message…" aria-label="Message" onChange={(e) => setText(e.target.value)}
+          <textarea ref={ta} rows={1} value={text} placeholder={tr("Message…")} aria-label={tr("Message")} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} />
           <EmojiPicker onPick={pickEmoji} />
-          <button className="primary" disabled={!text.trim() || sending || !sid.current} onClick={() => void send()}>{sending ? "Sending…" : "Send"}</button>
+          <button className="primary" disabled={!text.trim() || sending || !sid.current} onClick={() => void send()}>{sending ? tr("Sending…") : tr("Send")}</button>
         </div>
       </div> : openSession ? <>
-        <div className="bar"><button className="icon" onClick={() => { setOpenSession(null); setHistMsgs(null); }} title="Back to sessions"><Icon n="back" /></button><h1>{when(openSession.start)}</h1></div>
+        <div className="bar"><button className="icon" onClick={() => { setOpenSession(null); setHistMsgs(null); }} title={tr("Back to sessions")}><Icon n="back" /></button><h1>{when(openSession.start)}</h1></div>
         {histErr ? <p className="msg pad">{histErr}</p>
-          : !histMsgs ? <p className="muted pad">Loading…</p>
-          : <div className="msgs">{histMsgs.length ? histMsgs.map((m) => row(m, true)) : <p className="muted">No messages in this session.</p>}</div>}
+          : !histMsgs ? <p className="muted pad">{tr("Loading…")}</p>
+          : <div className="msgs">{histMsgs.length ? histMsgs.map((m) => row(m, true)) : <p className="muted">{tr("No messages in this session.")}</p>}</div>}
       </> : <>
-        {histErr ? <div className="sec pad"><p>{histErr}</p><button className="primary" onClick={() => api.openWeb(`${site}/mod/chat/report.php?id=${cmid}`)}>Open in browser</button></div>
-          : !sessions ? <p className="muted pad">Loading…</p>
-          : !sessions.length ? <p className="muted pad">No past sessions.</p>
+        {histErr ? <div className="sec pad"><p>{histErr}</p><button className="primary" onClick={() => api.openWeb(`${site}/mod/chat/report.php?id=${cmid}`)}>{tr("Open in browser")}</button></div>
+          : !sessions ? <p className="muted pad">{tr("Loading…")}</p>
+          : !sessions.length ? <p className="muted pad">{tr("No past sessions.")}</p>
           : <div className="stack"><section className="sec">{sessions.map((s) => (
             <button className="item" key={s.start} onClick={() => openHistory(s)}>
               <span className="ico"><Icon n="chat" /></span>
-              <span className="grow">{when(s.start)}<small>{when(s.end)} · {s.users.reduce((n, u) => n + u.messagecount, 0)} messages{s.complete ? "" : " · ongoing"}</small></span>
+              <span className="grow">{when(s.start)}<small>{when(s.end)} · {count(s.users.reduce((n, u) => n + u.messagecount, 0), "1 message", "{0} messages")}{s.complete ? "" : " · " + tr("ongoing")}</small></span>
               <Icon n="chev" s={16} />
             </button>))}</section></div>}
       </>}
@@ -753,13 +754,13 @@ function MessagesPage({ me, site, onOpen }: { me: number; site: string; onOpen: 
     if (!q || !me) return;
     let dead = false;
     const t = window.setTimeout(() => api.searchPeople(me, q).then((v) => { if (!dead) setPeople(v); })
-      .catch((e) => { if (!dead) setFindErr(api.isOffline() ? "Searching people needs a connection." : String(e).replace(/^Error: /, "")); }), 300);
+      .catch((e) => { if (!dead) setFindErr(api.isOffline() ? tr("Searching people needs a connection.") : why(e)); }), 300);
     return () => { dead = true; clearTimeout(t); };
   }, [q, me]);
   const load = useCallback(() => {
     if (!me) return;
     api.conversations(me).then((v) => { setConvs(v); setErr(""); })
-      .catch((e) => { setErr(api.isOffline() ? "Messages need a connection." : String(e).replace(/^Error: /, "")); setConvs((c) => c ?? []); });
+      .catch((e) => { setErr(api.isOffline() ? tr("Messages need a connection.") : why(e)); setConvs((c) => c ?? []); });
   }, [me]);
   useEffect(() => {
     load();
@@ -767,24 +768,24 @@ function MessagesPage({ me, site, onOpen }: { me: number; site: string; onOpen: 
     return () => clearInterval(t);
   }, [load]);
   return (<>
-    <div className="bar"><h1>Messages</h1><input className="search" type="search" placeholder="Search people…" aria-label="Search people" value={query} onChange={(e) => setQuery(e.target.value)} /></div>
+    <div className="bar"><h1>{tr("Messages")}</h1><input className="search" type="search" placeholder={tr("Search people…")} aria-label={tr("Search people")} value={query} onChange={(e) => setQuery(e.target.value)} /></div>
     {q ? (findErr ? <p className="msg pad" role="alert">{findErr}</p>
-      : !people ? <p className="muted pad">Searching…</p>
-      : !people.length ? <p className="muted pad">Nobody found. Your site may only show people who share a course with you.</p>
+      : !people ? <p className="muted pad">{tr("Searching…")}</p>
+      : !people.length ? <p className="muted pad">{tr("Nobody found. Your site may only show people who share a course with you.")}</p>
       : <div className="stack"><section className="sec">{people.map((c) => (
         <button className="item" key={c.members[0].id} onClick={() => onOpen(c)}>
           <span className="avatar">{initials(c.members[0].fullname)}</span>
           <span className="grow">{c.members[0].fullname}</span>
           <Icon n="chev" s={16} />
         </button>))}</section></div>)
-      : err && !convs?.length ? <div className="sec pad"><p>{err}</p><button className="primary" onClick={() => api.openWeb(`${site}/message/index.php`)}>Open in browser</button></div>
-      : !convs ? <p className="muted pad">Loading…</p>
-      : !convs.length ? <p className="muted pad">No conversations yet.</p>
+      : err && !convs?.length ? <div className="sec pad"><p>{err}</p><button className="primary" onClick={() => api.openWeb(`${site}/message/index.php`)}>{tr("Open in browser")}</button></div>
+      : !convs ? <p className="muted pad">{tr("Loading…")}</p>
+      : !convs.length ? <p className="muted pad">{tr("No conversations yet.")}</p>
       : <div className="stack"><section className="sec">{convs.map((c) => (
         <button className="item" key={c.id} onClick={() => onOpen(c)}>
           <span className="avatar">{initials(api.convName(c, me))}</span>
-          <span className="grow">{api.convName(c, me)}<small>{c.last ? plain(c.last.text).slice(0, 100) : "No messages yet"}</small></span>
-          {c.unread > 0 && <span className="unread" title={`${c.unread} unread`}>{c.unread}</span>}
+          <span className="grow">{api.convName(c, me)}<small>{c.last ? plain(c.last.text).slice(0, 100) : tr("No messages yet")}</small></span>
+          {c.unread > 0 && <span className="unread" title={tr("{0} unread", c.unread)}>{c.unread}</span>}
           <Icon n="chev" s={16} />
         </button>))}</section></div>}
   </>);
@@ -818,7 +819,7 @@ function ConversationView({ c, me, site, token, onLink, onBack }: { c: api.Conve
       busy.current = true;
       api.conversationMessages(me, id, first ? 0 : last.current)
         .then(take)
-        .catch((e) => { if (!dead && first) setNote(api.isOffline() ? "Messages need a connection." : String(e).replace(/^Error: /, "")); })
+        .catch((e) => { if (!dead && first) setNote(api.isOffline() ? tr("Messages need a connection.") : why(e)); })
         .finally(() => { busy.current = false; if (!dead && first) setLoaded(true); });
     };
     fetch(true);
@@ -841,7 +842,7 @@ function ConversationView({ c, me, site, token, onLink, onBack }: { c: api.Conve
         last.current = Math.max(last.current, ...made.map((m) => m.time));
       }
       setText("");
-    } catch (e) { setNote(String(e).replace(/^Error: /, "")); }
+    } catch (e) { setNote(why(e)); }
     finally { sent.current = false; setSending(false); }
   };
   const pickEmoji = (e: string) => {
@@ -853,25 +854,25 @@ function ConversationView({ c, me, site, token, onLink, onBack }: { c: api.Conve
     const own = m.from === me;
     return (
       <div className={"chatmsg" + (own ? " mine" : "")} key={m.id}>
-        {!own && <b>{names.get(m.from) ?? "User " + m.from}</b>}
+        {!own && <b>{names.get(m.from) ?? tr("User {0}", m.from)}</b>}
         <div className="bubble"><Html site={site} html={m.text} token={token} onLink={onLink} /></div>
-        <small>{m.time ? new Date(m.time * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : ""}</small>
+        <small>{m.time ? new Date(m.time * 1000).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) : ""}</small>
       </div>
     );
   };
 
   return (<div className="chatpage">
-    <div className="bar"><button className="icon" onClick={onBack} title="Back to messages"><Icon n="back" /></button><h1>{api.convName(c, me)}</h1>
-      {c.type === 2 && <span className="muted small2">{c.members.length} members</span>}</div>
+    <div className="bar"><button className="icon" onClick={onBack} title={tr("Back to messages")}><Icon n="back" /></button><h1>{api.convName(c, me)}</h1>
+      {c.type === 2 && <span className="muted small2">{tr("{0} members", c.members.length)}</span>}</div>
     <div className="msgs" ref={box} onScroll={() => { const el = box.current; if (el) atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
-      {!loaded && !msgs.length ? <p className="muted">Loading…</p> : !msgs.length ? <p className="muted">No messages yet. Say hello.</p> : msgs.map(row)}
+      {!loaded && !msgs.length ? <p className="muted">{tr("Loading…")}</p> : !msgs.length ? <p className="muted">{tr("No messages yet. Say hello.")}</p> : msgs.map(row)}
     </div>
     {note && <p className="muted small2">{note}</p>}
     <div className="composer">
-      <textarea ref={ta} rows={1} value={text} placeholder="Message…" aria-label="Message" onChange={(e) => setText(e.target.value)}
+      <textarea ref={ta} rows={1} value={text} placeholder={tr("Message…")} aria-label={tr("Message")} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} />
       <EmojiPicker onPick={pickEmoji} />
-      <button className="primary" disabled={!text.trim() || sending} onClick={() => void send()}>{sending ? "Sending…" : "Send"}</button>
+      <button className="primary" disabled={!text.trim() || sending} onClick={() => void send()}>{sending ? tr("Sending…") : tr("Send")}</button>
     </div>
   </div>);
 }
@@ -895,16 +896,16 @@ function Explore({ site, token, enrolled, notify, onLink, onJoined }: { site: st
 
   const search = async () => {
     const c = qc.trim(), d = qd.trim(), t = qt.trim();
-    if (!c && !d) { notify(t ? "Teacher search needs a course name or a department as well." : "Type a course name or a department."); return; }
+    if (!c && !d) { notify(t ? tr("Teacher search needs a course name or a department as well.") : tr("Type a course name or a department.")); return; }
     setBusy(true); setSel(null); setNote("");
     try {
       let list: api.SearchCourse[];
       if (c) list = await api.searchCourses(c);
       else {
-        if (!cats.size) { setRes([]); setNote("This site doesn't let the app list departments. Search by course name instead."); setBusy(false); return; }
+        if (!cats.size) { setRes([]); setNote(tr("This site doesn't let the app list departments. Search by course name instead.")); setBusy(false); return; }
         const ids = [...cats.values()].filter((k) => (k.coursecount ?? 1) > 0 && has(pathOf(k.id).join(" "), d)).map((k) => k.id);
-        if (!ids.length) { setRes([]); setNote("No department matches that name."); setBusy(false); return; }
-        if (ids.length > 25) { setRes([]); setNote(`"${d}" matches ${ids.length} departments. Add more words to narrow it down.`); setBusy(false); return; }
+        if (!ids.length) { setRes([]); setNote(tr("No department matches that name.")); setBusy(false); return; }
+        if (ids.length > 25) { setRes([]); setNote(tr("\"{0}\" matches {1} departments. Add more words to narrow it down.", d, ids.length)); setBusy(false); return; }
         list = (await Promise.all(ids.map((id) => api.coursesByCategory(id).catch(() => [] as api.SearchCourse[])))).flat();
       }
       list = [...new Map(list.map((x) => [x.id, x])).values()];
@@ -912,8 +913,8 @@ function Explore({ site, token, enrolled, notify, onLink, onJoined }: { site: st
       if (t) list = list.filter((x) => has(teachers(x), t));
       list.sort((a, b) => a.fullname.localeCompare(b.fullname) || crumbs(a).join().localeCompare(crumbs(b).join()));
       setRes(list);
-      if (t && !list.length) setNote("No match. Teacher names come from each course's listed contacts, which some courses leave empty.");
-    } catch (e) { notify(String(e)); }
+      if (t && !list.length) setNote(tr("No match. Teacher names come from each course's listed contacts, which some courses leave empty."));
+    } catch (e) { notify(why(e)); }
     setBusy(false);
   };
   const choose = (c: api.SearchCourse) => { setSel(c); setMethods(null); setKeys({}); setErrs({}); api.enrolMethods(c.id).then(setMethods).catch(() => setMethods([])); };
@@ -929,9 +930,9 @@ function Explore({ site, token, enrolled, notify, onLink, onJoined }: { site: st
     setJoining(m.id); setErrs((x) => ({ ...x, [m.id]: "" }));
     try {
       const r = await api.selfEnrol(sel.id, m.id, keys[m.id] ?? "");
-      if (!r.status) { const w = r.warnings?.[0]; throw new Error(w ? `${w.message}${w.warningcode ? ` [${w.warningcode}]` : ""}` : "Enrolment was refused"); }
-      notify("Enrolled in " + sel.fullname); onJoined(asCourse(sel));
-    } catch (e) { setErrs((x) => ({ ...x, [m.id]: String(e).replace(/^Error: /, "") })); }
+      if (!r.status) { const w = r.warnings?.[0]; throw new Error(w ? `${w.message}${w.warningcode ? ` [${w.warningcode}]` : ""}` : tr("Enrolment was refused")); }
+      notify(tr("Enrolled in {0}", sel.fullname)); onJoined(asCourse(sel));
+    } catch (e) { setErrs((x) => ({ ...x, [m.id]: why(e) })); }
     setJoining(null);
   };
   if (sel) return (
@@ -939,29 +940,29 @@ function Explore({ site, token, enrolled, notify, onLink, onJoined }: { site: st
       <div className="bar"><button className="icon" onClick={() => setSel(null)}><Icon n="back" /></button><h1>{sel.fullname}</h1></div>
       <div className="banner" style={{ background: tone(sel.id) }}>{crumbs(sel).join(" › ") || sel.shortname}</div>
       <section className="sec">
-        {teachers(sel) && <div className="summary"><b>Taught by:</b> {teachers(sel)}</div>}
+        {teachers(sel) && <div className="summary"><b>{tr("Taught by:")}</b> {teachers(sel)}</div>}
         {hasContent(sel.summary) && <div className="summary"><Html site={site} html={sel.summary!} token={token} onLink={onLink} /></div>}
         <div className="summary">
-          {enrolled.has(sel.id) ? <p>You're already enrolled in this course.</p>
-            : methods === null ? <span className="muted">Checking enrolment options…</span>
-            : !selfs.length && !others.length ? <p className="muted">Enrolment options aren't available in the app for this course. {guest ? "It allows guest access, so you can view it in the browser." : "Enrolment is managed by your institution."}</p>
+          {enrolled.has(sel.id) ? <p>{tr("You're already enrolled in this course.")}</p>
+            : methods === null ? <span className="muted">{tr("Checking enrolment options…")}</span>
+            : !selfs.length && !others.length ? <p className="muted">{tr("Enrolment options aren't available in the app for this course.")} {guest ? tr("It allows guest access, so you can view it in the browser.") : tr("Enrolment is managed by your institution.")}</p>
             : (<div>
               {selfs.map((m) => (
-                <div className="method" key={m.id}><h4>{m.name || "Self enrolment"}</h4>
+                <div className="method" key={m.id}><h4>{m.name || tr("Self enrolment")}</h4>
                   <div className="joinrow">
-                    <input type="password" placeholder="Enrolment key (if required)" value={keys[m.id] ?? ""} onChange={(e) => setKeys({ ...keys, [m.id]: e.target.value })} onKeyDown={(e) => e.key === "Enter" && join(m)} />
-                    <button className="primary" disabled={joining !== null} onClick={() => join(m)}>{joining === m.id ? "Enrolling…" : "Enrol me"}</button>
+                    <input type="password" placeholder={tr("Enrolment key (if required)")} value={keys[m.id] ?? ""} onChange={(e) => setKeys({ ...keys, [m.id]: e.target.value })} onKeyDown={(e) => e.key === "Enter" && join(m)} />
+                    <button className="primary" disabled={joining !== null} onClick={() => join(m)}>{joining === m.id ? tr("Enrolling…") : tr("Enrol me")}</button>
                   </div>
-                  {errs[m.id] && <div className="enrolerr"><p>{errs[m.id]}</p><button className="ghost" onClick={() => api.openWeb(`${site}/enrol/index.php?id=${sel.id}`)}>Try in browser instead</button></div>}
+                  {errs[m.id] && <div className="enrolerr"><p>{errs[m.id]}</p><button className="ghost" onClick={() => api.openWeb(`${site}/enrol/index.php?id=${sel.id}`)}>{tr("Try in browser instead")}</button></div>}
                 </div>))}
               {others.map((m) => (
-                <div className="method" key={m.id}><h4>{m.name || m.type}</h4><small className="muted" style={{ marginBottom: 8 }}>custom method · {m.type}{m.wsfunction ? ` · ${m.wsfunction}` : ""}</small>
-                  <button className="primary" onClick={() => api.openWeb(`${site}/enrol/index.php?id=${sel.id}`)}>Enrol in browser</button></div>))}
+                <div className="method" key={m.id}><h4>{m.name || m.type}</h4><small className="muted" style={{ marginBottom: 8 }}>{tr("custom method")} · {m.type}{m.wsfunction ? ` · ${m.wsfunction}` : ""}</small>
+                  <button className="primary" onClick={() => api.openWeb(`${site}/enrol/index.php?id=${sel.id}`)}>{tr("Enrol in browser")}</button></div>))}
             </div>)}
-          {methods && methods.length > 0 && !enrolled.has(sel.id) && <small className="muted" style={{ marginTop: 10 }}>Reported by Moodle: {methods.map((m) => `${m.name || m.type} [${m.type}${String(m.status) === "true" ? "" : ", disabled"}${m.wsfunction ? ", " + m.wsfunction : ""}]`).join(" · ")}</small>}
+          {methods && methods.length > 0 && !enrolled.has(sel.id) && <small className="muted" style={{ marginTop: 10 }}>{tr("Reported by Moodle: {0}", methods.map((m) => `${m.name || m.type} [${m.type}${String(m.status) === "true" ? "" : ", " + tr("disabled")}${m.wsfunction ? ", " + m.wsfunction : ""}]`).join(" · "))}</small>}
           <div className="joinrow">
-            {enrolled.has(sel.id) && <button className="primary" onClick={() => onJoined(asCourse(sel))}>Open course</button>}
-            <button className="btn" onClick={() => api.openWeb(`${site}/course/view.php?id=${sel.id}`)}>Open in browser</button>
+            {enrolled.has(sel.id) && <button className="primary" onClick={() => onJoined(asCourse(sel))}>{tr("Open course")}</button>}
+            <button className="btn" onClick={() => api.openWeb(`${site}/course/view.php?id=${sel.id}`)}>{tr("Open in browser")}</button>
           </div>
         </div>
       </section>
@@ -969,16 +970,16 @@ function Explore({ site, token, enrolled, notify, onLink, onJoined }: { site: st
   const onEnter = (e: React.KeyboardEvent) => { if (e.key === "Enter") search(); };
   return (
     <>
-      <div className="bar"><h1>Explore courses</h1></div>
+      <div className="bar"><h1>{tr("Explore courses")}</h1></div>
       <div className="fields">
-        <input autoFocus placeholder="Course  (e.g. networks)" value={qc} onChange={(e) => setQc(e.target.value)} onKeyDown={onEnter} />
-        <input placeholder="Department  (e.g. software)" value={qd} onChange={(e) => setQd(e.target.value)} onKeyDown={onEnter} />
-        <input placeholder="Teacher  (combine with the above)" value={qt} onChange={(e) => setQt(e.target.value)} onKeyDown={onEnter} />
-        <button className="primary" disabled={busy} onClick={search}>{busy ? "Searching…" : "Search"}</button>
+        <input autoFocus placeholder={tr("Course  (e.g. networks)")} value={qc} onChange={(e) => setQc(e.target.value)} onKeyDown={onEnter} />
+        <input placeholder={tr("Department  (e.g. software)")} value={qd} onChange={(e) => setQd(e.target.value)} onKeyDown={onEnter} />
+        <input placeholder={tr("Teacher  (combine with the above)")} value={qt} onChange={(e) => setQt(e.target.value)} onKeyDown={onEnter} />
+        <button className="primary" disabled={busy} onClick={search}>{busy ? tr("Searching…") : tr("Search")}</button>
       </div>
       {note && <p className="muted pad">{note}</p>}
-      {res && !res.length && !note && <p className="muted pad">No courses found.</p>}
-      {res && res.length > 0 && <p className="muted" style={{ margin: "14px 0 0" }}>{res.length} course{res.length === 1 ? "" : "s"}{res.length >= 200 ? " (showing the first 200, refine your search)" : ""}</p>}
+      {res && !res.length && !note && <p className="muted pad">{tr("No courses found.")}</p>}
+      {res && res.length > 0 && <p className="muted" style={{ margin: "14px 0 0" }}>{count(res.length, "1 course", "{0} courses")}{res.length >= 200 ? " " + tr("(showing the first 200, refine your search)") : ""}</p>}
       <div className="grid" style={{ marginTop: 14 }}>{(res ?? []).map((c) => {
         const img = realImage(c.overviewfiles?.[0]?.fileurl, site, token);
         return (
@@ -987,53 +988,53 @@ function Explore({ site, token, enrolled, notify, onLink, onJoined }: { site: st
             <div className="body"><b>{c.fullname}</b>
               <small>{crumbs(c).slice(-2).join(" › ")}</small>
               {teachers(c) && <small>{teachers(c)}</small>}
-              {(enrolled.has(c.id) || c.enrollmentmethods?.includes("self")) && <small className="tagline">{enrolled.has(c.id) ? "✓ Enrolled" : "Self-enrolment open"}</small>}</div>
+              {(enrolled.has(c.id) || c.enrollmentmethods?.includes("self")) && <small className="tagline">{enrolled.has(c.id) ? tr("✓ Enrolled") : tr("Self-enrolment open")}</small>}</div>
           </div>);
       })}</div>
     </>);
 }
 
 const MODES: [api.DlMode, string, string][] = [
-  ["updated", "Re-download only if updated", "Reuse the saved copy unless the file changed on Moodle (recommended)."],
-  ["reuse", "Always use the saved copy", "Never download again once saved. Fastest, but can show an outdated file."],
-  ["always", "Always download again", "Fetch a fresh copy every time and overwrite the saved one."],
+  ["updated", tr("Re-download only if updated"), tr("Reuse the saved copy unless the file changed on Moodle (recommended).")],
+  ["reuse", tr("Always use the saved copy"), tr("Never download again once saved. Fastest, but can show an outdated file.")],
+  ["always", tr("Always download again"), tr("Fetch a fresh copy every time and overwrite the saved one.")],
 ];
 
 type Theme = "system" | "light" | "dark";
-const THEMES: [Theme, string, string][] = [["system", "System", "Follow your device"], ["light", "Light", "Always light"], ["dark", "Dark", "Always dark"]];
+const THEMES: [Theme, string, string][] = [["system", tr("System"), tr("Follow your device")], ["light", tr("Light"), tr("Always light")], ["dark", tr("Dark"), tr("Always dark")]];
 
-const ACCENTS: [string, string][] = [["", "From the palette"], ["#1d4ed8", "Blue"], ["#6d28d9", "Violet"], ["#be123c", "Rose"], ["#92400e", "Amber"], ["#334155", "Slate"]];   // palettes.ts adjusts each one until it reads on the background
-const SETTINGS_TABS = [["general", "General"], ["appearance", "Appearance"], ["downloads", "Downloads"], ["permissions", "Permissions"], ["about", "About"]] as const;
+const ACCENTS: [string, string][] = [["", tr("From the palette")], ["#1d4ed8", tr("Blue")], ["#6d28d9", tr("Violet")], ["#be123c", tr("Rose")], ["#92400e", tr("Amber")], ["#334155", tr("Slate")]];   // palettes.ts adjusts each one until it reads on the background
+const SETTINGS_TABS = [["general", tr("General")], ["appearance", tr("Appearance")], ["downloads", tr("Downloads")], ["permissions", tr("Permissions")], ["about", tr("About")]] as const;
 
 type Contrast = "system" | "on" | "off";
-const CONTRASTS: [Contrast, string, string][] = [["system", "System", "Follow your device"], ["on", "On", "Always high contrast"], ["off", "Off", "Never"]];
+const CONTRASTS: [Contrast, string, string][] = [["system", tr("System"), tr("Follow your device")], ["on", tr("On"), tr("Always high contrast")], ["off", tr("Off"), tr("Never")]];
 
 const UPDATE_MODES: [api.UpdateMode, string, string][] = [
-  ["auto", "Download automatically", "Zenith downloads the update in the background, then asks before installing."],
-  ["ask", "Ask before updating", "Zenith checks automatically, then asks before downloading and installing."],
-  ["manual", "Manual only", "Only check when you press the button."],
+  ["auto", tr("Download automatically"), tr("Zenith downloads the update in the background, then asks before installing.")],
+  ["ask", tr("Ask before updating"), tr("Zenith checks automatically, then asks before downloading and installing.")],
+  ["manual", tr("Manual only"), tr("Only check when you press the button.")],
 ];
 
 const ASSIGN_PAGES: [boolean, string, string][] = [
-  [true, "Separate page", "Open each assignment on its own page, like announcements."],
-  [false, "Inside the course", "Expand assignments in the course list."],
+  [true, tr("Separate page"), tr("Open each assignment on its own page, like announcements.")],
+  [false, tr("Inside the course"), tr("Expand assignments in the course list.")],
 ];
 
 const INTERNAL_LINKS: [boolean, string, string][] = [
-  [true, "Open in the app", "Courses, forums and assignments from course text stay inside Zenith."],
-  [false, "Open in your browser", "Every Moodle link opens in the system browser."],
+  [true, tr("Open in the app"), tr("Courses, forums and assignments from course text stay inside Zenith.")],
+  [false, tr("Open in your browser"), tr("Every Moodle link opens in the system browser.")],
 ];
 
 const MIDDLE_DOWNLOAD: [boolean, string, string][] = [
-  [true, "Download only", "A middle click saves the file without opening it."],
-  [false, "Do nothing", "Middle clicks on files are ignored."],
+  [true, tr("Download only"), tr("A middle click saves the file without opening it.")],
+  [false, tr("Do nothing"), tr("Middle clicks on files are ignored.")],
 ];
 
 type Sort = "name" | "size" | "date";
 const SORTS: [Sort, string, string][] = [
-  ["name", "Name", "A to Z within each course."],
-  ["size", "Size", "Largest files first."],
-  ["date", "Newest", "Most recently downloaded first."],
+  ["name", tr("Name"), tr("A to Z within each course.")],
+  ["size", tr("Size"), tr("Largest files first.")],
+  ["date", tr("Newest"), tr("Most recently downloaded first.")],
 ];
 
 function Choices<T extends string | boolean>({ items, value, set }: { items: [T, string, string][]; value: T; set: (v: T) => void }) {
@@ -1050,7 +1051,7 @@ function Palettes({ mode, pickPalette, remove }: { mode: Mode; pickPalette: (m: 
   return <div className="palettes">{palettes(mode).map(({ id, p }) => (
     <div className={id === on ? "tile on" : "tile"} key={id}>
       <button aria-pressed={id === on} onClick={() => pickPalette(mode, id)}><Sky p={p} /><b style={{ background: p.surface, color: tokens(p).fg }}>{p.name}</b></button>
-      {id.startsWith("my:") && <button className="icon" title={"Remove " + p.name} aria-label={"Remove " + p.name} style={{ color: tokens(p).fg }} onClick={() => remove(p)}><Icon n="x" s={14} /></button>}
+      {id.startsWith("my:") && <button className="icon" title={tr("Remove {0}", p.name)} aria-label={tr("Remove {0}", p.name)} style={{ color: tokens(p).fg }} onClick={() => remove(p)}><Icon n="x" s={14} /></button>}
     </div>))}</div>;
 }
 
@@ -1060,15 +1061,15 @@ function About() {
   const open = (url: string) => api.openExternal(url).catch(() => {});
   return (<div className="stack">
     <section className="sec">
-      <div className="setrow abouthead"><img className="aboutlogo" src={logo} alt="" /><div className="grow"><h2>Zenith</h2><small>Version {version || "…"}</small></div></div>
-      <div className="setrow"><div className="grow"><b>Source code</b><small>github.com/zac06/zenith</small></div><button className="btn" onClick={() => open("https://github.com/zac06/zenith")}>GitHub</button></div>
-      <div className="setrow"><div className="grow"><b>Website</b><small>zac06.github.io/zenith</small></div><button className="btn" onClick={() => open("https://zac06.github.io/zenith")}>Open</button></div>
+      <div className="setrow abouthead"><img className="aboutlogo" src={logo} alt="" /><div className="grow"><h2>Zenith</h2><small>{tr("Version {0}", version || "…")}</small></div></div>
+      <div className="setrow"><div className="grow"><b>{tr("Source code")}</b><small>github.com/zac06/zenith</small></div><button className="btn" onClick={() => open("https://github.com/zac06/zenith")}>GitHub</button></div>
+      <div className="setrow"><div className="grow"><b>{tr("Website")}</b><small>zac06.github.io/zenith</small></div><button className="btn" onClick={() => open("https://zac06.github.io/zenith")}>{tr("Open")}</button></div>
     </section>
     <section className="sec">
-      <div className="sechead static">Developer</div>
+      <div className="sechead static">{tr("Developer")}</div>
       <div className="setrow"><img className="avatarimg" src="https://github.com/Zac06.png?size=96" alt="" onError={(e) => { e.currentTarget.style.display = "none"; }} /><div className="grow"><b>Zaccaria Francescato</b><small>@Zac06</small></div><button className="btn" onClick={() => open("https://github.com/Zac06")}>GitHub</button></div>
     </section>
-    <p className="muted small2">Independent app, not affiliated with or endorsed by Moodle.</p>
+    <p className="muted small2">{tr("Independent app, not affiliated with or endorsed by Moodle.")}</p>
   </div>);
 }
 
@@ -1086,9 +1087,9 @@ function useInstallPerm() {
 }
 const PermRow = ({ title, desc, ok, grant }: { title: string; desc: string; ok: boolean; grant: () => void }) => (
   <div className="setrow perm"><div className="grow"><b>{title}</b><small>{desc}</small></div>
-    <span className={ok ? "chip" : "chip warn"}>{ok ? "Granted" : "Not granted"}</span>
-    {!ok && <button className="primary" onClick={grant}>Grant</button>}</div>);
-const INSTALL_PERM: [string, string] = ["Install updates", "Lets Zenith install a new version it has downloaded. Without it, updating stops with an error."];
+    <span className={ok ? "chip" : "chip warn"}>{ok ? tr("Granted") : tr("Not granted")}</span>
+    {!ok && <button className="primary" onClick={grant}>{tr("Grant")}</button>}</div>);
+const INSTALL_PERM: [string, string] = [tr("Install updates"), tr("Lets Zenith install a new version it has downloaded. Without it, updating stops with an error.")];
 
 function Settings({ accounts, signOut, dir, pick, reset, mode, setMode, notify, theme, setTheme, contrast, setContrast, updateMode, setUpdateMode, checkNow, checking, canUpdate, accent, setAccent, assignPages, setAssignPages, internalLinks, setInternalLinks, middleDownload, setMiddleDownload, pickPalette, repaint }: { pickPalette: (m: Mode, id: string) => void; repaint: () => void; accounts: React.ReactNode; signOut: () => void; dir: string | null; pick: () => Promise<string | null>; reset: () => void; mode: api.DlMode; setMode: (m: api.DlMode) => void; notify: (m: string) => void; theme: Theme; setTheme: (t: Theme) => void; contrast: Contrast; setContrast: (c: Contrast) => void; updateMode: api.UpdateMode; setUpdateMode: (m: api.UpdateMode) => void; checkNow: () => void; checking: boolean; canUpdate: boolean; accent: string; setAccent: (a: string) => void; assignPages: boolean; setAssignPages: (v: boolean) => void; internalLinks: boolean; setInternalLinks: (v: boolean) => void; middleDownload: boolean; setMiddleDownload: (v: boolean) => void }) {
   const [tab, setTab] = useState<(typeof SETTINGS_TABS)[number][0]>("general");
@@ -1098,8 +1099,8 @@ function Settings({ accounts, signOut, dir, pick, reset, mode, setMode, notify, 
     try {
       const p = parsePalette(await file.text());
       savePalette(p); pickPalette(p.mode, "my:" + p.name);
-      notify(`${p.name} added to the ${p.mode} palettes`);
-    } catch (e) { notify(String(e).replace(/^Error: /, "")); }
+      notify(tr(p.mode === "light" ? "{0} added to the light palettes" : "{0} added to the dark palettes", p.name));
+    } catch (e) { notify(why(e)); }
   };
   const example = () => { const { name: _, mode, ...c } = chosen(document.documentElement.style.colorScheme as Mode).p; return JSON.stringify({ name: "My palette", mode, ...c }, null, 2); };
   const [files, setFiles] = useState<api.DlEntry[] | null>(null); const [confirm, setConfirm] = useState<string | null>(null);
@@ -1109,7 +1110,7 @@ function Settings({ accounts, signOut, dir, pick, reset, mode, setMode, notify, 
   useEffect(() => { reload(); }, []);
   const [def, setDef] = useState<string | null>(null); useEffect(() => { api.defaultDownloadDir().then(setDef).catch(() => {}); }, []);
   const shownDir = dir ?? def;
-  const del = async (paths?: string[]) => { const n = await api.deleteDownloads(paths); notify(`Deleted ${n} file${n === 1 ? "" : "s"}`); setConfirm(null); reload(); };
+  const del = async (paths?: string[]) => { const n = await api.deleteDownloads(paths); notify(count(n, "Deleted 1 file", "Deleted {0} files")); setConfirm(null); reload(); };
   const ask = (key: string, run: () => void) => { if (confirm === key) run(); else { setConfirm(key); setTimeout(() => setConfirm(null), 4000); } };
   const byCourse = new Map<string, api.DlEntry[]>();
   (files ?? []).forEach((f) => { const g = f.course.split("/")[0]; byCourse.set(g, [...(byCourse.get(g) ?? []), f]); });
@@ -1117,91 +1118,96 @@ function Settings({ accounts, signOut, dir, pick, reset, mode, setMode, notify, 
   const cmp = (a: api.DlEntry, b: api.DlEntry) => sort === "size" ? b.size - a.size : sort === "date" ? b.at - a.at : a.name.localeCompare(b.name);
   groups.forEach(([, l]) => l.sort(cmp));
   const sum = (l: api.DlEntry[]) => l.reduce((a, f) => a + f.size, 0);
-  const plural = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+  const plural = (n: number) => count(n, "1 file", "{0} files");
   return (
     <div className="stack">
-      <div className="bar"><h1>Settings</h1></div>
+      <div className="bar"><h1>{tr("Settings")}</h1></div>
       <div className="tabs">{SETTINGS_TABS.filter(([k]) => k !== "permissions" || perm !== null).map(([k, l]) => <button key={k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)}>{l}</button>)}</div>
       {tab === "general" && (<>
       <section className="sec only-phone">
-        <div className="sechead static">Accounts</div>
+        <div className="sechead static">{tr("Accounts")}</div>
         {accounts}
-        <div className="setrow"><div className="grow muted">Leaves only the account in use. The others stay signed in.</div><button className="btn danger" onClick={signOut}>Sign out</button></div>
+        <div className="setrow"><div className="grow muted">{tr("Leaves only the account in use. The others stay signed in.")}</div><button className="btn danger" onClick={signOut}>{tr("Sign out")}</button></div>
       </section>
       <section className="sec">
-        <div className="sechead static">Updates</div>
-        <div className="setrow col"><b>When an update is available</b>
+        <div className="sechead static">{tr("Language")}</div>
+        <div className="setrow col"><small>{tr("Course names and Moodle's own messages follow it too, where your site has that language.")}</small>
+          <Choices items={[["", tr("System"), tr("Follow your device")], ...languages]} value={langChoice} set={(l) => { sessionStorage.setItem("settings", "1"); setLang(l); }} /></div>
+      </section>
+      <section className="sec">
+        <div className="sechead static">{tr("Updates")}</div>
+        <div className="setrow col"><b>{tr("When an update is available")}</b>
           <Choices items={UPDATE_MODES} value={updateMode} set={setUpdateMode} /></div>
-        <div className="setrow"><div className="grow"><b>Check for updates now</b><small>{canUpdate ? "Downloads and installs from GitHub releases." : "In-app install isn't available for this package; updates open the release page."}</small></div>
-          <button className="btn" disabled={checking} onClick={checkNow}>{checking ? "Checking…" : "Check now"}</button></div>
+        <div className="setrow"><div className="grow"><b>{tr("Check for updates now")}</b><small>{canUpdate ? tr("Downloads and installs from GitHub releases.") : tr("In-app install isn't available for this package; updates open the release page.")}</small></div>
+          <button className="btn" disabled={checking} onClick={checkNow}>{checking ? tr("Checking…") : tr("Check now")}</button></div>
       </section>
       <section className="sec">
-        <div className="sechead static">Courses</div>
-        <div className="setrow col"><b>Assignments</b>
+        <div className="sechead static">{tr("Courses")}</div>
+        <div className="setrow col"><b>{tr("Assignments")}</b>
           <Choices items={ASSIGN_PAGES} value={assignPages} set={setAssignPages} /></div>
-        <div className="setrow col"><b>Moodle links</b>
+        <div className="setrow col"><b>{tr("Moodle links")}</b>
           <Choices items={INTERNAL_LINKS} value={internalLinks} set={setInternalLinks} /></div>
       </section>
       </>)}
       {tab === "appearance" && (<>
       <section className="sec">
-        <div className="sechead static">Appearance</div>
-        <div className="setrow col"><b>Theme</b>
+        <div className="sechead static">{tr("Appearance")}</div>
+        <div className="setrow col"><b>{tr("Theme")}</b>
           <Choices items={THEMES} value={theme} set={setTheme} /></div>
-        <div className="setrow col"><div><b>High contrast</b><small>Stronger text and borders, plain colours and clear focus outlines</small></div>
+        <div className="setrow col"><div><b>{tr("High contrast")}</b><small>{tr("Stronger text and borders, plain colours and clear focus outlines")}</small></div>
           <Choices items={CONTRASTS} value={contrast} set={setContrast} /></div>
-        <div className="setrow col"><div><b>Accent colour</b><small>Replaces the palette's own accent until you pick another palette</small></div><Swatches accent={accent} setAccent={setAccent} /></div>
+        <div className="setrow col"><div><b>{tr("Accent colour")}</b><small>{tr("Replaces the palette's own accent until you pick another palette")}</small></div><Swatches accent={accent} setAccent={setAccent} /></div>
       </section>
       <section className="sec">
-        <div className="sechead static">Palettes</div>
+        <div className="sechead static">{tr("Palettes")}</div>
         {(["light", "dark"] as const).map((m) => <div className="setrow col" key={m}>
-          <div><b>{m === "light" ? "Light" : "Dark"}</b><small>{theme === "system" ? `Used while your device is ${m}` : theme === m ? "In use now" : `Picking one switches Zenith to ${m}`}</small></div>
+          <div><b>{m === "light" ? tr("Light") : tr("Dark")}</b><small>{theme === "system" ? tr(m === "light" ? "Used while your device is light" : "Used while your device is dark") : theme === m ? tr("In use now") : tr(m === "light" ? "Picking one switches Zenith to light" : "Picking one switches Zenith to dark")}</small></div>
           <Palettes mode={m} pickPalette={pickPalette} remove={(p) => { removePalette(p); repaint(); }} /></div>)}
         <div className="setrow col">
-          <div className="joinrow"><div className="grow"><b>Your own palette</b><small>Six colours in a JSON file. Zenith adjusts text that would be hard to read.</small></div>
-            <label className="btn">Upload palette…<input type="file" accept=".json,application/json" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} /></label></div>
-          <details><summary>What the file looks like</summary><p className="muted">This is the palette in use. Copy it, change the colours and upload it. "mode" is "light" or "dark".</p><pre>{example()}</pre></details>
+          <div className="joinrow"><div className="grow"><b>{tr("Your own palette")}</b><small>{tr("Six colours in a JSON file. Zenith adjusts text that would be hard to read.")}</small></div>
+            <label className="btn">{tr("Upload palette…")}<input type="file" accept=".json,application/json" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} /></label></div>
+          <details><summary>{tr("What the file looks like")}</summary><p className="muted">{tr("This is the palette in use. Copy it, change the colours and upload it. \"mode\" is \"light\" or \"dark\".")}</p><pre>{example()}</pre></details>
         </div>
       </section>
       </>)}
       {tab === "downloads" && (<>
       <section className="sec">
-        <div className="sechead static">Downloads</div>
-        <div className="setrow desk"><div className="grow"><b>Download folder</b><small>{shownDir ?? "…"}{!dir && shownDir ? " (default)" : ""}</small></div>
-          <button className="btn" onClick={() => pick()}>Change…</button>
-          {dir && <button className="btn" onClick={reset}>Use default</button>}
-          {shownDir && <button className="btn" onClick={() => api.openDownloadsDir().catch(() => notify("That folder doesn't exist yet"))}>Open folder</button>}</div>
-        <div className="setrow col"><b>When a file is already saved</b>
+        <div className="sechead static">{tr("Downloads")}</div>
+        <div className="setrow desk"><div className="grow"><b>{tr("Download folder")}</b><small>{shownDir ?? "…"}{!dir && shownDir ? " " + tr("(default)") : ""}</small></div>
+          <button className="btn" onClick={() => pick()}>{tr("Change…")}</button>
+          {dir && <button className="btn" onClick={reset}>{tr("Use default")}</button>}
+          {shownDir && <button className="btn" onClick={() => api.openDownloadsDir().catch(() => notify(tr("That folder doesn't exist yet")))}>{tr("Open folder")}</button>}</div>
+        <div className="setrow col"><b>{tr("When a file is already saved")}</b>
           <Choices items={MODES} value={mode} set={setMode} /></div>
-        <div className="setrow col desk"><b>Middle-click a file</b>
+        <div className="setrow col desk"><b>{tr("Middle-click a file")}</b>
           <Choices items={MIDDLE_DOWNLOAD} value={middleDownload} set={setMiddleDownload} /></div>
       </section>
       <section className="sec">
-        <div className="sechead static"><span>Saved files</span><span className="muted">{files ? `${plural(files.length)} · ${size(sum(files))}` : ""}</span></div>
-        <div className="setrow col"><b>Sort by</b>
+        <div className="sechead static"><span>{tr("Saved files")}</span><span className="muted">{files ? `${plural(files.length)} · ${size(sum(files))}` : ""}</span></div>
+        <div className="setrow col"><b>{tr("Sort by")}</b>
           <Choices items={SORTS} value={sort} set={changeSort} /></div>
-        {files && !files.length && <div className="setrow muted">Nothing downloaded yet.</div>}
+        {files && !files.length && <div className="setrow muted">{tr("Nothing downloaded yet.")}</div>}
         {groups.map(([course, list]) => (
           <div key={course} className="coursegroup">
             <div className="setrow"><div className="grow"><b>{course}</b><small>{plural(list.length)} · {size(sum(list))}</small></div>
-              <button className="btn danger" onClick={() => ask("c:" + course, () => del(list.map((f) => f.path)))}>{confirm === "c:" + course ? "Click to confirm" : "Clear course"}</button></div>
+              <button className="btn danger" onClick={() => ask("c:" + course, () => del(list.map((f) => f.path)))}>{confirm === "c:" + course ? tr("Click to confirm") : tr("Clear course")}</button></div>
             {list.map((f) => (
               <div className="setrow file" key={f.path} {...dragOut(f.name, async () => f.path)}>
-                <div className="grow">{f.name}<small>{size(f.size)} · {new Date(f.at * 1000).toLocaleDateString()}</small></div>
-                <button className="icon desk" title="Show in folder" onClick={() => api.revealFile(f.path).catch(() => notify("That file is no longer there"))}><Icon n="folder" /></button>
-                <button className="icon" title="Open" onClick={() => api.openLocal(f.path).catch((e) => notify(String(e)))}><Icon n="file" /></button>
-                <button className="icon" title="Delete" onClick={() => del([f.path])}><Icon n="trash" /></button>
+                <div className="grow">{f.name}<small>{size(f.size)} · {new Date(f.at * 1000).toLocaleDateString(locale)}</small></div>
+                <button className="icon desk" title={tr("Show in folder")} onClick={() => api.revealFile(f.path).catch(() => notify(tr("That file is no longer there")))}><Icon n="folder" /></button>
+                <button className="icon" title={tr("Open")} onClick={() => api.openLocal(f.path).catch((e) => notify(why(e)))}><Icon n="file" /></button>
+                <button className="icon" title={tr("Delete")} onClick={() => del([f.path])}><Icon n="trash" /></button>
               </div>))}
           </div>))}
-        {!!files?.length && <div className="setrow"><div className="grow muted"><span className="desk">Drag a file onto another app or folder to copy it there. </span>Only files Zenith downloaded are listed or removed; anything else in your folder is never touched. Files saved by older versions aren't tracked.</div>
-          <button className="btn danger" onClick={() => ask("all", () => del())}>{confirm === "all" ? "Click to confirm" : "Delete all downloads"}</button></div>}
+        {!!files?.length && <div className="setrow"><div className="grow muted"><span className="desk">{tr("Drag a file onto another app or folder to copy it there.")} </span>{tr("Only files Zenith downloaded are listed or removed; anything else in your folder is never touched. Files saved by older versions aren't tracked.")}</div>
+          <button className="btn danger" onClick={() => ask("all", () => del())}>{confirm === "all" ? tr("Click to confirm") : tr("Delete all downloads")}</button></div>}
       </section>
       </>)}
       {tab === "permissions" && (
       <section className="sec">
-        <div className="sechead static">Permissions</div>
-        <div className="setrow"><div className="grow muted">Android keeps these switches in its own settings, so Zenith can only open them for you. The status here updates when you come back.</div></div>
-        <PermRow title={INSTALL_PERM[0]} desc={INSTALL_PERM[1]} ok={perm === true} grant={() => api.grantInstallPermission().catch((e) => notify(String(e)))} />
+        <div className="sechead static">{tr("Permissions")}</div>
+        <div className="setrow"><div className="grow muted">{tr("Android keeps these switches in its own settings, so Zenith can only open them for you. The status here updates when you come back.")}</div></div>
+        <PermRow title={INSTALL_PERM[0]} desc={INSTALL_PERM[1]} ok={perm === true} grant={() => api.grantInstallPermission().catch((e) => notify(why(e)))} />
       </section>)}
       {tab === "about" && <About />}
     </div>);
@@ -1215,40 +1221,40 @@ function Setup({ theme, setTheme, contrast, setContrast, accent, setAccent, onDo
   const perm = useInstallPerm(); const last = perm === null ? 2 : 3;   // the permission step exists on Android only
   return (
     <div className="setup">
-      <button className="ghost skip" onClick={onDone}>Skip</button>
+      <button className="ghost skip" onClick={onDone}>{tr("Skip")}</button>
       <div className="setupcard">
         {step === 0 && (<>
-          <h1>Welcome to Zenith</h1>
-          <p className="muted">Your courses and materials, always at hand. Let's set it up the way you like it. It takes a few seconds.</p>
+          <h1>{tr("Welcome to Zenith")}</h1>
+          <p className="muted">{tr("Your courses and materials, always at hand. Let's set it up the way you like it. It takes a few seconds.")}</p>
         </>)}
         {step === 1 && (<>
-          <h1>Choose your look</h1>
-          <p className="muted">Pick how Zenith should appear, and the colour it uses for highlights. The whole window updates as you choose.</p>
+          <h1>{tr("Choose your look")}</h1>
+          <p className="muted">{tr("Pick how Zenith should appear, and the colour it uses for highlights. The whole window updates as you choose.")}</p>
           <div className="looks">{THEMES.map(([k, t, d]) => (
             <button key={k} aria-pressed={theme === k} className={theme === k ? "look on" : "look"} onClick={() => setTheme(k)}>
               <span className="skies">{(k === "system" ? ["light", "dark"] as const : [k]).map((m) => <Sky key={m} p={palettes(m)[0].p} />)}</span>
               <b>{t}</b><small>{d}</small>
             </button>))}</div>
-          <div className="accrow col"><b>Accent colour</b>
+          <div className="accrow col"><b>{tr("Accent colour")}</b>
             <Swatches accent={accent} setAccent={setAccent} /></div>
         </>)}
         {step === 2 && (<>
-          <h1>Make it comfortable</h1>
-          <p className="muted">Turn on anything that helps you read and navigate more easily.</p>
-          <div className="accrow col"><div><b>High contrast</b><small>Stronger text and borders, plain colours and clear focus outlines</small></div>
+          <h1>{tr("Make it comfortable")}</h1>
+          <p className="muted">{tr("Turn on anything that helps you read and navigate more easily.")}</p>
+          <div className="accrow col"><div><b>{tr("High contrast")}</b><small>{tr("Stronger text and borders, plain colours and clear focus outlines")}</small></div>
           <Choices items={CONTRASTS} value={contrast} set={setContrast} /></div>
-          <p className="muted small2">You can change all of this later in Settings, where there are more palettes too.</p>
+          <p className="muted small2">{tr("You can change all of this later in Settings, where there are more palettes too.")}</p>
         </>)}
         {step === 3 && (<>
-          <h1>Allow updates</h1>
-          <p className="muted">Android asks before an app may install another one. Allow it now, so a Zenith update never stops with an error later.</p>
+          <h1>{tr("Allow updates")}</h1>
+          <p className="muted">{tr("Android asks before an app may install another one. Allow it now, so a Zenith update never stops with an error later.")}</p>
           <section className="sec"><PermRow title={INSTALL_PERM[0]} desc={INSTALL_PERM[1]} ok={perm === true} grant={() => api.grantInstallPermission().catch(() => {})} /></section>
-          <p className="muted small2">You can also do this later in Settings → Permissions.</p>
+          <p className="muted small2">{tr("You can also do this later in Settings → Permissions.")}</p>
         </>)}
         <div className="setupnav">
-          {step > 0 ? <button className="btn" onClick={() => setStep(step - 1)}>Back</button> : <span />}
+          {step > 0 ? <button className="btn" onClick={() => setStep(step - 1)}>{tr("Back")}</button> : <span />}
           <div className="pager">{Array.from({ length: last + 1 }, (_, i) => <i key={i} className={i === step ? "on" : ""} />)}</div>
-          <button className="primary" onClick={() => (step < last ? setStep(step + 1) : onDone())}>{step === 0 ? "Get started" : step < last ? "Next" : "Continue to login"}</button>
+          <button className="primary" onClick={() => (step < last ? setStep(step + 1) : onDone())}>{step === 0 ? tr("Get started") : step < last ? tr("Next") : tr("Continue to login")}</button>
         </div>
       </div>
     </div>);
@@ -1278,7 +1284,7 @@ async function tintWindowIcon(fill: string) {
 export default function App() {
   const [session, setSession] = useState<api.Session | null | undefined>(undefined);
   const [info, setInfo] = useState<api.Info | null>(null); const [courses, setCourses] = useState<api.Course[]>([]);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(() => { const s = sessionStorage.getItem("settings"); sessionStorage.removeItem("settings"); return !!s; });   // a language change reloads the page and comes back here
   const [dlMode, setDlMode] = useState<api.DlMode>((localStorage.getItem("dlMode") as api.DlMode) || "updated");
   const changeMode = (m: api.DlMode) => { localStorage.setItem("dlMode", m); setDlMode(m); };
   const [assignPages, setAssignPages] = useState(localStorage.getItem("assignPages") !== "off");
@@ -1422,7 +1428,7 @@ export default function App() {
   // Here and not in Login: the browser can finish after the login screen was cancelled, and the new account is active by then.
   useEffect(() => { const un = listen("sso-complete", () => location.reload()); return () => { un.then((f) => f()); }; }, []);
   useEffect(() => { refresh(); }, []);
-  useEffect(() => { api.setNoteHandler(setNote); }, []);
+  useEffect(() => { api.setNoteHandler((m) => setNote(why(m))); }, []);
   useEffect(() => { if (session && info) api.enrolledCourses(info.userid).then((l) => setEnrolledIds(new Set(l.map((c) => c.id)))).catch(() => {}); }, [session, info]);
   const [due, setDue] = useState<Due[]>([]);
   const [dueTick, setDueTick] = useState(0);
@@ -1463,7 +1469,7 @@ export default function App() {
       setUpdatePath(await api.downloadUpdate(setUpdateProgress));
       setUpdatePhase("ready");
     } catch (e) {
-      setUpdateError(String(e).replace(/^Error: /, ""));
+      setUpdateError(why(e));
       setUpdatePhase("error");
     }
   }
@@ -1473,13 +1479,13 @@ export default function App() {
     setUpdate(null); setUpdatePhase("checking"); setUpdateError("");
     try {
       const u = await api.checkUpdate();
-      if (!u) { setUpdatePhase("idle"); if (manual) notify("Zenith is up to date."); return; }
+      if (!u) { setUpdatePhase("idle"); if (manual) notify(tr("Zenith is up to date.")); return; }
       if (!manual && localStorage.getItem("skipVersion") === u.version) { setUpdatePhase("idle"); return; }
       setUpdate(u); setUpdatePhase("available");
       if (updateMode === "auto" && canInstall(u)) void download();
     } catch (e) {
       setUpdatePhase("idle");
-      if (manual) notify("Couldn't check for updates: " + String(e).replace(/^Error: /, ""));
+      if (manual) notify(tr("Couldn't check for updates: {0}", why(e)));
     } finally {
       updateBusy.current = false;
     }
@@ -1489,9 +1495,9 @@ export default function App() {
     setUpdatePhase("installing"); setUpdateError("");
     try {
       await api.installUpdate(updatePath);
-      if (api.isMobile()) { notify("Finish installing in the Android dialog."); setUpdatePhase("idle"); }
+      if (api.isMobile()) { notify(tr("Finish installing in the Android dialog.")); setUpdatePhase("idle"); }
     } catch (e) {
-      setUpdateError(String(e).replace(/^Error: /, ""));
+      setUpdateError(why(e));
       setUpdatePhase("error");
     }
   }
@@ -1502,7 +1508,7 @@ export default function App() {
     return () => clearInterval(t);
   }, [updateMode, canSelfUpdate]);
   const signOut = () => void api.logout(session!.id, cacheClear);
-  const expired = () => { sessionStorage.setItem("note", `Your login for ${host(session!.site)} has expired. Add that account again to use it.`); signOut(); };
+  const expired = () => { sessionStorage.setItem("note", tr("Your login for {0} has expired. Add that account again to use it.", host(session!.site))); signOut(); };
   const [filter, setFilter] = useState<api.Filter>("all"); const [menu, setMenu] = useState<number | null>(null); const [loading, setLoading] = useState(false);
   const loadSeq = useRef(0);
   const load = useCallback((f: api.Filter) => {
@@ -1516,7 +1522,7 @@ export default function App() {
         if (stale()) return;
         if (authError(e)) expired();
         else if (cached) { setCourses(cached); setOffline(true); }
-        else notify("Couldn't load courses: " + e);
+        else notify(tr("Couldn't load courses: {0}", why(e)));
       })
       .finally(() => { if (!stale()) setLoading(false); });
   }, [notify, session]);
@@ -1537,7 +1543,7 @@ export default function App() {
       if (what === "fav") await api.setFavourite(c.id, !c.isfavourite);
       else await api.setHidden(info!.userid, c.id, filter !== "hidden" && !c.hidden);
       await load(filter);
-    } catch (e) { notify("Couldn't update course: " + e); }
+    } catch (e) { notify(tr("Couldn't update course: {0}", why(e))); }
   };
   const openCourseById = async (id: number) => {
     if (open_?.id === id) return;
@@ -1553,9 +1559,9 @@ export default function App() {
     setDl({ id, name: f.filename, done: 0, total: null });
     try {
       const r = await api.download(id, f.fileurl, dir ?? "", `${course}/${group}`, f.filename, dlMode, f.timemodified, false, open);
-      if (open) notify(r.reused ? "Opened saved copy of " + f.filename : "Downloaded " + f.filename);
+      if (open) notify(tr(r.reused ? "Opened saved copy of {0}" : "Downloaded {0}", f.filename));
       return r.path;
-    } catch (e) { notify("Download failed: " + (api.isOffline() ? "you're offline." : e)); }
+    } catch (e) { notify(tr("Download failed: {0}", api.isOffline() ? tr("you're offline.") : why(e))); }
     finally { setTimeout(() => setDl((d) => (d?.id === id ? null : d)), 400); }
   };
   const openModuleLink = async (t: ModLink, fallback: string) => {
@@ -1581,17 +1587,17 @@ export default function App() {
     let u: URL; try { u = new URL(href, session.site + "/"); } catch { return; }
     if (!/^https?:$/.test(u.protocol)) return;
     if (internalLinks && isHtmlUrl(u) && sameOrigin(session.site, u.toString())) {
-      const name = u.pathname.split("/").pop() || "Page";
+      const name = u.pathname.split("/").pop() || tr("Page");
       setOverlay({ kind: "html", title: name, url: webserviceUrl(u) });
       return;
     }
     const t = internalLinks ? moodleLink(u, session.site) : null;
     if (!t) { api.openWeb(u.toString()); return; }
     if (t.kind === "course") { setOverlay(null); openCourseById(t.id); }
-    else if (t.kind === "forum" && t.instance) setOverlay({ kind: "forum", title: "Forum", id: t.id });
+    else if (t.kind === "forum" && t.instance) setOverlay({ kind: "forum", title: tr("Forum"), id: t.id });
     else void openModuleLink(t, u.toString());
   };
-  const pick = async () => { const p = await api.pickDownloadDir().catch(() => { notify("Couldn't choose a folder"); return null; }); if (p) { setDir(p); return p; } return null; };
+  const pick = async () => { const p = await api.pickDownloadDir().catch(() => { notify(tr("Couldn't choose a folder")); return null; }); if (p) { setDir(p); return p; } return null; };
   const resetDir = () => { api.resetDownloadDir().catch(() => {}); setDir(null); };
 
   // Refresh: every page under <main> starts over (its key changes), the course list and the due list are fetched again
@@ -1608,26 +1614,26 @@ export default function App() {
     : <Login onDone={() => location.reload()} />;
   if (adding) return <Login onDone={() => location.reload()} onCancel={() => setAdding(false)} />;
   const name = info?.fullname ?? accountName(session.id);
-  const refreshBtn = <button className={spin ? "icon spin" : "icon"} title="Refresh (F5)" aria-label="Refresh" onClick={doRefresh}><Icon n="refresh" /></button>;
+  const refreshBtn = <button className={spin ? "icon spin" : "icon"} title={tr("Refresh (F5)")} aria-label={tr("Refresh")} onClick={doRefresh}><Icon n="refresh" /></button>;
   const shown = courses.filter((c) => c.fullname.toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="app">
       <aside>
         <div className="brand"><Arc w={32} />Zenith</div>
         <nav>
-          <button className={!explore && !settingsOpen && !messagesOpen ? "on" : ""} onClick={() => { setExplore(false); setSettingsOpen(false); setMessagesOpen(false); setOverlay(null); clear(); }}><Icon n="notes" />My courses</button>
-          <button className={messagesOpen ? "on" : ""} onClick={() => { setMessagesOpen(true); setExplore(false); setSettingsOpen(false); setOverlay(null); clear(); }}><Icon n="chat" />Messages</button>
-          <button className={explore ? "on" : ""} onClick={() => { setExplore(true); setSettingsOpen(false); setMessagesOpen(false); setOverlay(null); clear(); }}><Icon n="search" />Explore</button>
-          <button className={settingsOpen ? "on" : ""} onClick={() => { setSettingsOpen(true); setExplore(false); setMessagesOpen(false); setOverlay(null); clear(); }}><Icon n="sliders" />Settings</button>
+          <button className={!explore && !settingsOpen && !messagesOpen ? "on" : ""} onClick={() => { setExplore(false); setSettingsOpen(false); setMessagesOpen(false); setOverlay(null); clear(); }}><Icon n="notes" />{tr("My courses")}</button>
+          <button className={messagesOpen ? "on" : ""} onClick={() => { setMessagesOpen(true); setExplore(false); setSettingsOpen(false); setOverlay(null); clear(); }}><Icon n="chat" />{tr("Messages")}</button>
+          <button className={explore ? "on" : ""} onClick={() => { setExplore(true); setSettingsOpen(false); setMessagesOpen(false); setOverlay(null); clear(); }}><Icon n="search" />{tr("Explore")}</button>
+          <button className={settingsOpen ? "on" : ""} onClick={() => { setSettingsOpen(true); setExplore(false); setMessagesOpen(false); setOverlay(null); clear(); }}><Icon n="sliders" />{tr("Settings")}</button>
         </nav>
         <div className="grow" />
-        <div className="user"><button className="account" title="Switch account" popoverTarget="accounts"><span className="avatar">{initials(name ?? "?")}</span><span className="grow"><b>{name}</b><small>{host(session.site).replace(/\./g, ".\u200b")}</small></span></button>
-          <button className="icon" title="Sign out" onClick={signOut}><Icon n="out" /></button></div>
+        <div className="user"><button className="account" title={tr("Switch account")} popoverTarget="accounts"><span className="avatar">{initials(name ?? "?")}</span><span className="grow"><b>{name}</b><small>{host(session.site).replace(/\./g, ".\u200b")}</small></span></button>
+          <button className="icon" title={tr("Sign out")} onClick={signOut}><Icon n="out" /></button></div>
         <div id="accounts" popover="auto" className="menu"><AccountList session={session} onAdd={() => setAdding(true)} /></div>
       </aside>
       <main key={rk}>
-        {note && <div className="offline" role="alert"><Icon n="lock" s={16} /><span className="grow">{note}</span><button className="icon" title="Dismiss" onClick={() => setNote("")}><Icon n="x" s={16} /></button></div>}
-        {offline && <div className="offline" role="status"><Icon n="wifi" s={16} /><span>You're offline. Showing courses and files already saved on this device.</span></div>}
+        {note && <div className="offline" role="alert"><Icon n="lock" s={16} /><span className="grow">{note}</span><button className="icon" title={tr("Dismiss")} onClick={() => setNote("")}><Icon n="x" s={16} /></button></div>}
+        {offline && <div className="offline" role="status"><Icon n="wifi" s={16} /><span>{tr("You're offline. Showing courses and files already saved on this device.")}</span></div>}
         {overlay ? (
           overlay.kind === "conv"
             ? <ConversationView key={overlay.conv!.id} c={overlay.conv!} me={info?.userid ?? 0} site={session.site} token={session.token} onLink={handleLink} onBack={back} />
@@ -1640,7 +1646,7 @@ export default function App() {
             : <HtmlPage title={overlay.title} url={overlay.url!} site={session.site} token={session.token} onLink={handleLink} onClose={back} />
         ) : open_ ? (<>
           <div className="bar"><button className="icon" onClick={back}><Icon n="back" /></button><h1>{open_.fullname}</h1>{refreshBtn}</div>
-          <div className="banner" style={{ background: tone(open_.id) }}><span className="grow">{open_.shortname}{open_.progress != null && <small>{Math.round(open_.progress)}% complete</small>}</span>{open_.progress != null && <Arc at={open_.progress / 100} w={128} />}</div>
+          <div className="banner" style={{ background: tone(open_.id) }}><span className="grow">{open_.shortname}{open_.progress != null && <small>{tr("{0}% complete", Math.round(open_.progress))}</small>}</span>{open_.progress != null && <Arc at={open_.progress / 100} w={128} />}</div>
           <CourseView key={open_.id} dlMode={dlMode} c={open_} site={session.site} token={session.token} dir={dir} notify={notify} onLink={handleLink}
             onHtml={(title, url) => setOverlay({ kind: "html", title, url })} onForum={(title, id) => setOverlay({ kind: "forum", title, id })} setDl={setDl} onSubmitted={() => setDueTick((n) => n + 1)}
             onChat={(title, id, cmid, courseId) => setOverlay({ kind: "chat", title, id, cmid, courseId })}
@@ -1657,16 +1663,16 @@ export default function App() {
             assignPages={assignPages} setAssignPages={changeAssignPages} internalLinks={internalLinks} setInternalLinks={changeInternalLinks}
             middleDownload={middleDownload} setMiddleDownload={changeMiddleDownload} pickPalette={pickPalette} repaint={repaint} />
         ) : (<>
-          <div className="bar"><h1>My courses</h1>{refreshBtn}<input className="search" placeholder="Search courses…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-          {!!due.length && <section className="duecard" aria-label="Upcoming assignments">
-            <div className="duehead"><b>Due soon</b><small>{due.length} upcoming</small></div>
+          <div className="bar"><h1>{tr("My courses")}</h1>{refreshBtn}<input className="search" placeholder={tr("Search courses…")} value={q} onChange={(e) => setQ(e.target.value)} /></div>
+          {!!due.length && <section className="duecard" aria-label={tr("Upcoming assignments")}>
+            <div className="duehead"><b>{tr("Due soon")}</b><small>{tr("{0} upcoming", due.length)}</small></div>
             {due.map((a) => <button className="due" key={a.id} onClick={() => assignPages ? setOverlay({ kind: "assign", title: a.name, assign: a, course: a.courseShort, group: a.cmid }) : openCourseById(a.courseId)}>
               <span className="grow"><b>{a.name}</b><small>{[a.courseShort, when(a.duedate)].filter(Boolean).join(" · ")}</small></span>
-              <span className={a.submitted === true ? "chip" : a.submitted === false ? "chip warn" : "chip off"}>{a.submitted === true ? "Submitted" : a.submitted === false ? "Not submitted" : "Status unavailable"}</span>
+              <span className={a.submitted === true ? "chip" : a.submitted === false ? "chip warn" : "chip off"}>{a.submitted === true ? tr("Submitted") : a.submitted === false ? tr("Not submitted") : tr("Status unavailable")}</span>
             </button>)}
           </section>}
           <div className="tabs">{FILTERS.map(([k, l]) => <button key={k} className={filter === k ? "tab on" : "tab"} onClick={() => setFilter(k)}>{l}</button>)}</div>
-          {loading ? <p className="muted pad">Loading…</p> : (
+          {loading ? <p className="muted pad">{tr("Loading…")}</p> : (
             <div className="grid" onClick={() => setMenu(null)}>{shown.map((c) => {
               const img = realImage(c.courseimage, session.site, session.token); const hid = filter === "hidden" || c.hidden;
               return (
@@ -1676,36 +1682,36 @@ export default function App() {
                     {img && <img src={img} onError={(e) => (e.currentTarget.style.display = "none")} />}
                   </div>
                   {c.isfavourite && <span className="fav"><Icon n="star" s={15} /></span>}
-                  <button className={menu === c.id ? "dots on" : "dots"} title="Options" onClick={(e) => { e.stopPropagation(); setMenu(menu === c.id ? null : c.id); }}><Icon n="dots" /></button>
+                  <button className={menu === c.id ? "dots on" : "dots"} title={tr("Options")} onClick={(e) => { e.stopPropagation(); setMenu(menu === c.id ? null : c.id); }}><Icon n="dots" /></button>
                   {menu === c.id && (
                     <div className="menu" onClick={(e) => e.stopPropagation()}>
-                      <button onClick={() => act(c, "fav")}><Icon n="star" s={16} />{c.isfavourite ? "Remove from favourites" : "Add to favourites"}</button>
-                      <button onClick={() => act(c, "hide")}><Icon n={hid ? "eye" : "eyeoff"} s={16} />{hid ? "Show in course list" : "Hide from view"}</button>
-                      <button onClick={() => { setMenu(null); api.openWeb(`${session.site}/course/view.php?id=${c.id}`); }}><Icon n="ext" s={16} />Open in browser</button>
+                      <button onClick={() => act(c, "fav")}><Icon n="star" s={16} />{c.isfavourite ? tr("Remove from favourites") : tr("Add to favourites")}</button>
+                      <button onClick={() => act(c, "hide")}><Icon n={hid ? "eye" : "eyeoff"} s={16} />{hid ? tr("Show in course list") : tr("Hide from view")}</button>
+                      <button onClick={() => { setMenu(null); api.openWeb(`${session.site}/course/view.php?id=${c.id}`); }}><Icon n="ext" s={16} />{tr("Open in browser")}</button>
                     </div>)}
                   <div className="body"><b>{c.fullname}</b>
-                    {c.progress != null && <div className="prog"><Arc at={c.progress / 100} /><small>{Math.round(c.progress)}% complete</small></div>}</div>
+                    {c.progress != null && <div className="prog"><Arc at={c.progress / 100} /><small>{tr("{0}% complete", Math.round(c.progress))}</small></div>}</div>
                 </div>);
             })}</div>)}
-          {!shown.length && !loading && <p className="muted pad">No courses in this view.</p>}
+          {!shown.length && !loading && <p className="muted pad">{tr("No courses in this view.")}</p>}
         </>)}
       </main>
       {update && updatePhase !== "checking" && (
         <div className="update">
           <div className="grow">
-            <b>{updatePhase === "ready" ? `Zenith ${update.version} is ready` : updatePhase === "downloading" ? `Downloading Zenith ${update.version}…` : updatePhase === "installing" ? "Installing update…" : updatePhase === "error" ? "Couldn't update automatically" : `Zenith ${update.version} is available`}</b>
-            <small className={updatePhase === "error" ? "msg" : ""}>{updatePhase === "error" ? updateError : updatePhase === "downloading" ? (updateProgress?.total ? `${Math.round((updateProgress.done / updateProgress.total) * 100)}%` : size(updateProgress?.done ?? 0)) : updatePhase === "ready" ? "Install it now, or later." : "A newer version has been released."}</small>
+            <b>{updatePhase === "ready" ? tr("Zenith {0} is ready", update.version) : updatePhase === "downloading" ? tr("Downloading Zenith {0}…", update.version) : updatePhase === "installing" ? tr("Installing update…") : updatePhase === "error" ? tr("Couldn't update automatically") : tr("Zenith {0} is available", update.version)}</b>
+            <small className={updatePhase === "error" ? "msg" : ""}>{updatePhase === "error" ? updateError : updatePhase === "downloading" ? (updateProgress?.total ? `${Math.round((updateProgress.done / updateProgress.total) * 100)}%` : size(updateProgress?.done ?? 0)) : updatePhase === "ready" ? tr("Install it now, or later.") : tr("A newer version has been released.")}</small>
             {updatePhase === "downloading" && <div className={updateProgress?.total ? "dlbar" : "dlbar indet"}>{updateProgress?.total ? <i style={{ width: `${Math.min(100, Math.round((updateProgress.done / updateProgress.total) * 100))}%` }} /> : <i />}</div>}
           </div>
-          {updatePhase === "available" && (canInstall(update) ? <button className="primary" onClick={() => void download()}>Download</button> : <button className="primary" onClick={() => api.openExternal(update.url)}>Open release page</button>)}
-          {updatePhase === "ready" && <button className="primary" onClick={() => void install()}>Install and restart</button>}
-          {updatePhase === "error" && <button className="primary" onClick={() => api.openExternal(update.url)}>Open release page</button>}
-          {updatePhase === "error" && updatePath && <button className="btn" onClick={() => void install()}>Try install</button>}
-          {updatePhase !== "downloading" && updatePhase !== "installing" && <button className="icon" title={updatePhase === "error" ? "Later" : "Skip this version"} onClick={() => { if (updatePhase !== "error") localStorage.setItem("skipVersion", update.version); setUpdate(null); setUpdatePhase("idle"); }}><Icon n="x" /></button>}
+          {updatePhase === "available" && (canInstall(update) ? <button className="primary" onClick={() => void download()}>{tr("Download")}</button> : <button className="primary" onClick={() => api.openExternal(update.url)}>{tr("Open release page")}</button>)}
+          {updatePhase === "ready" && <button className="primary" onClick={() => void install()}>{tr("Install and restart")}</button>}
+          {updatePhase === "error" && <button className="primary" onClick={() => api.openExternal(update.url)}>{tr("Open release page")}</button>}
+          {updatePhase === "error" && updatePath && <button className="btn" onClick={() => void install()}>{tr("Try install")}</button>}
+          {updatePhase !== "downloading" && updatePhase !== "installing" && <button className="icon" title={updatePhase === "error" ? tr("Later") : tr("Skip this version")} onClick={() => { if (updatePhase !== "error") localStorage.setItem("skipVersion", update.version); setUpdate(null); setUpdatePhase("idle"); }}><Icon n="x" /></button>}
         </div>)}
       {(toast || dl) && <div className="toast">{toast || dl?.name}
         {dl && <div className={dl.total ? "dlbar" : "dlbar indet"}>{dl.total ? <i style={{ width: `${Math.min(100, Math.round((dl.done / dl.total) * 100))}%` }} /> : <i />}</div>}
-        {dl && <span className="dltext">{size(dl.done)}{dl.total ? ` of ${size(dl.total)}` : ""}</span>}
+        {dl && <span className="dltext">{dl.total ? tr("{0} of {1}", size(dl.done), size(dl.total)) : size(dl.done)}</span>}
       </div>}
       <div className="swipehint" ref={hintRef} aria-hidden="true"><span className="bub"><Icon n="back" s={22} /></span></div>
     </div>
