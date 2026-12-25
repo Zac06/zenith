@@ -1,11 +1,18 @@
 version: 2
+# Grouped: these only work when their versions match. react stops at startup if react-dom differs, and Tauri shares one
+# gtk version with drag and the dialog plugin. Tauri's npm and Rust halves still come as two PRs: combine them before merging.
 updates:
   - package-ecosystem: npm
     directory: "/"
     schedule: { interval: weekly }
+    groups:
+      react: { patterns: ["react", "react-dom", "@types/react", "@types/react-dom"] }
+      tauri: { patterns: ["@tauri-apps/*"] }
   - package-ecosystem: cargo
     directory: "/src-tauri"
     schedule: { interval: weekly }
+    groups:
+      tauri: { patterns: ["tauri", "tauri-*", "gtk", "drag"] }
   - package-ecosystem: github-actions
     directory: "/"
     schedule: { interval: weekly }
