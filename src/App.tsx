@@ -8,6 +8,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCourseStack } from "./courseStack";
 import * as api from "./api";
+import { applyLook, chosen, DARK, mix, MORE, palettes, parsePalette, removePalette, savePalette, tokens, type Mode, type Palette } from "./palettes";
 import logo from "../docs/icon.png";
 
 const P: Record<string, string> = {
@@ -37,14 +38,43 @@ const P: Record<string, string> = {
   wifi: "M5 12.55a11 11 0 0 1 14.08 0 M1.42 9a16 16 0 0 1 21.16 0 M8.53 16.11a6 6 0 0 1 6.95 0 M12 20h.01",
 };
 const Icon = ({ n, s = 18 }: { n: string; s?: number }) => (
-  <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={P[n]} /></svg>
+  <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={n === "dots" ? 3 : 1.8} strokeLinecap="round" strokeLinejoin="round"><path d={P[n]} /></svg>
 );
 const modIcon = (m: string) => ({ resource: "file", url: "link", forum: "chat", chat: "chat", folder: "folder", assign: "check", quiz: "check", choice: "check", feedback: "check" } as any)[m] ?? "book";
-const hue = (id: number) => (id * 47) % 360;
+// The app's name as a mark: the sun crosses the sky from left (0) to right (1), at its zenith halfway.
+// Course progress fills the whole arc, so 75% is three quarters of it; the logo and palette previews rest at the zenith.
+// The way done, the way left and the horizon never touch, so their different opacities don't add up where they would cross.
+const Arc = ({ at = 0.5, w = 44 }: { at?: number; w?: number }) => {
+  const a = Math.PI * (1 - Math.min(1, Math.max(0, at))), x = 32 + 22 * Math.cos(a), y = 28 - 22 * Math.sin(a);
+  return (
+    <svg className="arc" width={w} height={w * 0.625} viewBox="0 0 64 40" aria-hidden="true">
+      <path className="way" d={`M${x} ${y}A22 22 0 0 1 54 28`} /><path d={`M10 28A22 22 0 0 1 ${x} ${y}`} /><path className="way" d="M4 37H60" /><circle cx={x} cy={y} r="5" />
+    </svg>);
+};
+// Dragging a file out of the window (desktop). The system needs a file on disk, so `get` saves it first; when the button is
+// released before that ends, the copy is ready for the next try.
+let dragNote: (m: string) => void = () => {};
+const dragOut = (name: string, get: () => Promise<string | undefined>) => (api.isMobile() ? {} : {
+  draggable: true,
+  onDragStart: (e: React.DragEvent) => {
+    e.preventDefault();   // the system drag replaces the WebView's own, which can't carry files
+    let held = true;
+    const eat = (c: Event) => { c.preventDefault(); c.stopPropagation(); };   // letting go over the row must not open the file
+    window.addEventListener("mouseup", () => { held = false; }, { once: true });
+    window.addEventListener("click", eat, { capture: true, once: true });
+    // mousedown, not pointerdown: the system drag hides the button release, so the next press is no new pointerdown
+    window.addEventListener("mousedown", () => window.removeEventListener("click", eat, true), { capture: true, once: true });
+    get().then((path) => {
+      if (!path) return;
+      if (held) return api.dragFile(path);
+      dragNote(name + " is saved. Drag it again to drop it somewhere.");
+    }).catch((err) => dragNote("Couldn't drag the file: " + err));
+  },
+});
 const size = (b: number) => (b > 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB");
 const initials = (n: string) =>
   n.split(/[\s\-–]+/).filter((w) => /^\p{L}{3,}/u.test(w)).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || n[0]?.toUpperCase() || "?";
-const tone = (id: number) => `hsl(${hue(id)} 30% 34%)`;
+const tone = (id: number) => `var(--c${id % 6})`;   // one of the palette's six cover colours
 // Moodle's auto-generated covers are data: URIs -> keep our flat colour; real images need the token
 // the token is only ever attached to URLs on the Moodle site itself, never to a host named inside course content
 const sameOrigin = (site: string, u: string) => { try { return new URL(u, site).origin === new URL(site).origin; } catch { return false; } };
@@ -161,7 +191,7 @@ function Login({ onDone }: { onDone: () => void }) {
   };
   return (
     <div className="login">
-      <div className="hero"><h1>Zenith</h1><p>Your Moodle™ courses and files, always at hand.</p><p className="legal">Independent app, not affiliated with or endorsed by Moodle. The word Moodle and associated Moodle logos are trademarks or registered trademarks of Moodle Pty Ltd or its related affiliates.</p></div>
+      <div className="hero"><Arc w={280} /><h1>Zenith</h1><p>Your Moodle™ courses and files, always at hand.</p><p className="legal">Independent app, not affiliated with or endorsed by Moodle. The word Moodle and associated Moodle logos are trademarks or registered trademarks of Moodle Pty Ltd or its related affiliates.</p></div>
       <div className="panel">
         <h2>{site ? site.config.sitename : "Connect to your university"}</h2>
         {!site ? (<>
@@ -239,7 +269,7 @@ const pluginOn = (a: api.Assign, what: "file" | "onlinetext") => {
   return c?.value === "1";
 };
 
-function AssignRow({ a, site, token, onLink, getFile, onSubmitted, onOpen, page, onClose }: { a: api.Assign; site: string; token: string; onLink: (href: string) => void; getFile: (f: api.FileItem) => void; onSubmitted?: () => void; onOpen?: () => void; page?: boolean; onClose?: () => void }) {
+function AssignRow({ a, site, token, onLink, getFile, onSubmitted, onOpen, page, onClose }: { a: api.Assign; site: string; token: string; onLink: (href: string) => void; getFile: (f: api.FileItem, open?: boolean) => Promise<string | undefined>; onSubmitted?: () => void; onOpen?: () => void; page?: boolean; onClose?: () => void }) {
   const [isOpen, setOpen] = useState(false); const [st, setSt] = useState<api.AssignStatus | null>(null); const [err, setErr] = useState("");
   const [text, setText] = useState(""); const [loadedText, setLoadedText] = useState(""); const [picked, setPicked] = useState<string[]>([]); const [saving, setSaving] = useState(false); const [msg, setMsg] = useState(""); const [agreed, setAgreed] = useState(false);
   // Moodle returns the answer as formatted HTML; edit it as plain text and only send it back when changed,
@@ -324,16 +354,16 @@ function AssignRow({ a, site, token, onLink, getFile, onSubmitted, onOpen, page,
       {hasContent(a.intro) && <Html site={site} html={a.intro!} token={token} onLink={onLink} />}
       {!!a.introattachments?.length && <>
         <h4 className="subhead">Files from your teacher</h4>
-        <div className="joinrow">{a.introattachments.map((f) => <button className="btn" key={f.filename} onClick={() => getFile({ ...f, type: "file" })}>{f.filename}</button>)}</div>
+        <div className="joinrow">{a.introattachments.map((f) => <button className="btn" key={f.filename} {...dragOut(f.filename, () => getFile({ ...f, type: "file" }, false))} onClick={() => getFile({ ...f, type: "file" })}>{f.filename}</button>)}</div>
       </>}
       <h4 className="subhead">Your submission</h4>
       <p className="status">{err ? "Status unavailable: " + err : st ? <span className={done ? "chip" : "chip off"}>{SUBMISSION[st.submission] ?? st.submission}</span> : "Loading status…"}{st?.grade ? <span> Grade {st.grade}</span> : null}</p>
-      {!!st?.files?.length && <div className="joinrow">{st.files.map((f) => <button className="btn" key={f.fileurl} onClick={() => getFile({ ...f, type: "file" })}>{f.filename}</button>)}</div>}
+      {!!st?.files?.length && <div className="joinrow">{st.files.map((f) => <button className="btn" key={f.fileurl} {...dragOut(f.filename, () => getFile({ ...f, type: "file" }, false))} onClick={() => getFile({ ...f, type: "file" })}>{f.filename}</button>)}</div>}
       {!locked && canEdit && st && (pluginOn(a, "file") || pluginOn(a, "onlinetext")) && (
         <div className="submit">
           {pluginOn(a, "onlinetext") && <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Write your answer…" rows={5} />}
           {pluginOn(a, "file") && <div className={"drop" + (dragging ? " on" : "")} ref={zoneRef}>
-            <span className="dropmsg">{dragging ? "Drop to attach" : "Drag files here"}</span>
+            <span>{dragging ? "Drop to attach" : "Drag files here"}</span>
             <button className="btn" onClick={choose}>Attach files…</button>
             {picked.length > 0 && <div className="joinrow">{picked.map((p) => <span className="chip file" key={p}>
               <button title={p} onClick={() => api.openPicked(p).catch((e) => setMsg(String(e).replace(/^Error: /, "")))}>{p.split(/[\\/]/).pop()}</button>
@@ -347,7 +377,7 @@ function AssignRow({ a, site, token, onLink, getFile, onSubmitted, onOpen, page,
           </div>}
           <div className="joinrow">
             {drafts && <button className="btn" disabled={saving} onClick={() => send(false)}>{saving ? "Working…" : "Save draft"}</button>}
-            <button className="primary sm" disabled={saving || needsAgree || idle} onClick={() => send(drafts)}>{saving ? "Working…" : drafts ? "Submit for grading" : done ? "Update submission" : "Submit"}</button>
+            <button className="primary" disabled={saving || needsAgree || idle} onClick={() => send(drafts)}>{saving ? "Working…" : drafts ? "Submit for grading" : done ? "Update submission" : "Submit"}</button>
           </div>
           {msg && <p className={/^(Saved|Submitted)/.test(msg) ? "muted" : "msg"}>{msg}</p>}
         </div>)}
@@ -384,7 +414,7 @@ function CourseView({ c, site, token, dir, notify, onLink, onHtml, onForum, onCh
   // Saved under <course>/<activity>/<folder path>, so same-named files in different activities never overwrite each other
   const folderOf = (f: api.FileItem, group: number) => `${course}/${group}${f.filepath && f.filepath !== "/" ? f.filepath : ""}`;
   const lastKey = "lastDoc:" + c.id; const [last, setLast] = useState(() => localStorage.getItem(lastKey));   // the document opened most recently in this course
-  const getFile = async (f: api.FileItem, force = false, group = 0, open = true) => {
+  const getFile = async (f: api.FileItem, force = false, group = 0, open = true, quiet = false): Promise<string | undefined> => {   // quiet: a drag, which needs no messages while it works
     setMenu(null);
     const folder = group ? folderOf(f, group) : course, key = folder + "::" + f.filename;
     if (open) { localStorage.setItem(lastKey, key); setLast(key); }
@@ -393,13 +423,15 @@ function CourseView({ c, site, token, dir, notify, onLink, onHtml, onForum, onCh
     // "download only" still saves the raw file.
     if (open && isHtmlFile(f) && sameOrigin(site, f.fileurl)) { onHtml(f.filename, webserviceUrl(new URL(f.fileurl, site))); return; }
     if (api.isOffline() && !saved.has(key)) { notify(f.filename + " isn't downloaded yet — connect to the internet to get it."); return; }
-    notify((open ? (force ? "Downloading " : "Opening ") : "Downloading ") + f.filename + "…");
+    if (!quiet) notify((open ? (force ? "Downloading " : "Opening ") : "Downloading ") + f.filename + "…");
     dlBusy.current.add(key);
     const id = Date.now() + "-" + Math.random().toString(36).slice(2);
-    setDl({ id, name: f.filename, done: 0, total: null });
+    if (!quiet || !saved.has(key)) setDl({ id, name: f.filename, done: 0, total: null });
     try {
       const r = await api.download(id, f.fileurl, dir ?? "", folder, f.filename, dlMode, f.timemodified, force, open);   // empty dir = default folder; changing it is done in Settings
-      notify((r.reused ? (open ? "Opened saved copy of " : "Already saved: ") : "Downloaded ") + f.filename); refreshSaved();
+      if (!quiet) notify((r.reused ? (open ? "Opened saved copy of " : "Already saved: ") : "Downloaded ") + f.filename);
+      refreshSaved();
+      return r.path;
     } catch (e) { notify("Download failed: " + (api.isOffline() ? "you're offline." : e)); }
     finally { dlBusy.current.delete(key); setTimeout(() => setDl((d) => (d?.id === id ? null : d)), 400); }
   };
@@ -429,7 +461,7 @@ function CourseView({ c, site, token, dir, notify, onLink, onHtml, onForum, onCh
       <div className="item locked" key={m.id}><span className="ico"><Icon n="lock" /></span>
         <span className="grow">{m.name}<small>Locked</small>{m.availabilityinfo && <small>{plain(m.availabilityinfo)}</small>}</span></div>);
     const a = m.modname === "assign" ? assigns.get(m.id) : undefined;
-    if (a) return <AssignRow key={m.id} a={a} site={site} token={token} onLink={onLink} getFile={(f) => getFile(f, false, m.id)} onSubmitted={onSubmitted} onOpen={assignPages ? () => onAssign(a, course, m.id) : undefined} />;
+    if (a) return <AssignRow key={m.id} a={a} site={site} token={token} onLink={onLink} getFile={(f, open = true) => getFile(f, false, m.id, open, !open)} onSubmitted={onSubmitted} onOpen={assignPages ? () => onAssign(a, course, m.id) : undefined} />;
     if (m.modname === "forum" && m.instance) return (
       <button className="item" key={m.id} onClick={() => onForum(m.name, m.instance!)}>
         <span className="ico"><Icon n="chat" /></span>
@@ -447,7 +479,7 @@ function CourseView({ c, site, token, dir, notify, onLink, onHtml, onForum, onCh
       const savedPath = saved.get(folderOf(f, m.id) + "::" + f.filename);
       const isSaved = savedPath !== undefined, isLast = last === folderOf(f, m.id) + "::" + f.filename;
       return (
-        <div className={isLast ? "item last" : "item"} role="button" key={m.id + (f.filepath ?? "") + f.filename} onClick={() => getFile(f, false, m.id)}
+        <div className={isLast ? "item last" : "item"} role="button" key={m.id + (f.filepath ?? "") + f.filename} {...dragOut(f.filename, () => getFile(f, false, m.id, false, true))} onClick={() => getFile(f, false, m.id)}
           onMouseDown={(e) => { if (middleDownload && e.button === 1) e.preventDefault(); }}   // no autoscroll
           onAuxClick={(e) => { if (middleDownload && e.button === 1) getFile(f, false, m.id, false); }}>
           <span className="ico"><Icon n={modIcon(m.modname)} /></span>
@@ -813,7 +845,7 @@ function Explore({ site, token, enrolled, notify, onLink, onJoined }: { site: st
   // full category path (faculty > department > programme) when the site lets us list categories
   const pathOf = (id: number) => (cats.get(id)?.path ?? "").split("/").filter(Boolean).map((i) => cats.get(Number(i))?.name).filter(Boolean) as string[];
   const crumbs = (c: api.SearchCourse): string[] => { const p = pathOf(c.categoryid ?? -1); return p.length ? p : c.categoryname ? [c.categoryname] : []; };
-  const teachers = (c: api.SearchCourse) => (c.contacts ?? []).map((t) => t.fullname).join(", ");
+  const teachers = (c: api.SearchCourse) => [...new Set((c.contacts ?? []).map((t) => t.fullname))].join(", ")   // Moodle repeats a teacher who has two roles;
 
   const search = async () => {
     const c = qc.trim(), d = qd.trim(), t = qt.trim();
@@ -864,24 +896,27 @@ function Explore({ site, token, enrolled, notify, onLink, onJoined }: { site: st
         {teachers(sel) && <div className="summary"><b>Taught by:</b> {teachers(sel)}</div>}
         {hasContent(sel.summary) && <div className="summary"><Html site={site} html={sel.summary!} token={token} onLink={onLink} /></div>}
         <div className="summary">
-          {enrolled.has(sel.id) ? (<><p>You're already enrolled in this course.</p><button className="primary sm" onClick={() => onJoined(asCourse(sel))}>Open course</button></>)
+          {enrolled.has(sel.id) ? <p>You're already enrolled in this course.</p>
             : methods === null ? <span className="muted">Checking enrolment options…</span>
             : !selfs.length && !others.length ? <p className="muted">Enrolment options aren't available in the app for this course. {guest ? "It allows guest access, so you can view it in the browser." : "Enrolment is managed by your institution."}</p>
-            : (<div className="methods">
+            : (<div>
               {selfs.map((m) => (
                 <div className="method" key={m.id}><h4>{m.name || "Self enrolment"}</h4>
                   <div className="joinrow">
                     <input type="password" placeholder="Enrolment key (if required)" value={keys[m.id] ?? ""} onChange={(e) => setKeys({ ...keys, [m.id]: e.target.value })} onKeyDown={(e) => e.key === "Enter" && join(m)} />
-                    <button className="primary sm" disabled={joining !== null} onClick={() => join(m)}>{joining === m.id ? "Enrolling…" : "Enrol me"}</button>
+                    <button className="primary" disabled={joining !== null} onClick={() => join(m)}>{joining === m.id ? "Enrolling…" : "Enrol me"}</button>
                   </div>
                   {errs[m.id] && <div className="enrolerr"><p>{errs[m.id]}</p><button className="ghost" onClick={() => api.openWeb(`${site}/enrol/index.php?id=${sel.id}`)}>Try in browser instead</button></div>}
                 </div>))}
               {others.map((m) => (
                 <div className="method" key={m.id}><h4>{m.name || m.type}</h4><small className="muted" style={{ marginBottom: 8 }}>custom method · {m.type}{m.wsfunction ? ` · ${m.wsfunction}` : ""}</small>
-                  <button className="primary sm" onClick={() => api.openWeb(`${site}/enrol/index.php?id=${sel.id}`)}>Enrol in browser</button></div>))}
+                  <button className="primary" onClick={() => api.openWeb(`${site}/enrol/index.php?id=${sel.id}`)}>Enrol in browser</button></div>))}
             </div>)}
           {methods && methods.length > 0 && !enrolled.has(sel.id) && <small className="muted" style={{ marginTop: 10 }}>Reported by Moodle: {methods.map((m) => `${m.name || m.type} [${m.type}${String(m.status) === "true" ? "" : ", disabled"}${m.wsfunction ? ", " + m.wsfunction : ""}]`).join(" · ")}</small>}
-          <button className="ghost" onClick={() => api.openWeb(`${site}/course/view.php?id=${sel.id}`)}>Open in browser</button>
+          <div className="joinrow">
+            {enrolled.has(sel.id) && <button className="primary" onClick={() => onJoined(asCourse(sel))}>Open course</button>}
+            <button className="btn" onClick={() => api.openWeb(`${site}/course/view.php?id=${sel.id}`)}>Open in browser</button>
+          </div>
         </div>
       </section>
     </div>);
@@ -893,7 +928,7 @@ function Explore({ site, token, enrolled, notify, onLink, onJoined }: { site: st
         <input autoFocus placeholder="Course  (e.g. networks)" value={qc} onChange={(e) => setQc(e.target.value)} onKeyDown={onEnter} />
         <input placeholder="Department  (e.g. software)" value={qd} onChange={(e) => setQd(e.target.value)} onKeyDown={onEnter} />
         <input placeholder="Teacher  (combine with the above)" value={qt} onChange={(e) => setQt(e.target.value)} onKeyDown={onEnter} />
-        <button className="primary sm" disabled={busy} onClick={search}>{busy ? "Searching…" : "Search"}</button>
+        <button className="primary" disabled={busy} onClick={search}>{busy ? "Searching…" : "Search"}</button>
       </div>
       {note && <p className="muted pad">{note}</p>}
       {res && !res.length && !note && <p className="muted pad">No courses found.</p>}
@@ -921,7 +956,7 @@ const MODES: [api.DlMode, string, string][] = [
 type Theme = "system" | "light" | "dark";
 const THEMES: [Theme, string, string][] = [["system", "System", "Follow your device"], ["light", "Light", "Always light"], ["dark", "Dark", "Always dark"]];
 
-const ACCENTS: [string, string][] = [["", "Pine"], ["#1d4ed8", "Blue"], ["#6d28d9", "Violet"], ["#be123c", "Rose"], ["#92400e", "Amber"], ["#334155", "Slate"]];   // all pass AA text contrast on the light and (lightened) dark backgrounds
+const ACCENTS: [string, string][] = [["", "From the palette"], ["#1d4ed8", "Blue"], ["#6d28d9", "Violet"], ["#be123c", "Rose"], ["#92400e", "Amber"], ["#334155", "Slate"]];   // palettes.ts adjusts each one until it reads on the background
 const SETTINGS_TABS = [["general", "General"], ["appearance", "Appearance"], ["downloads", "Downloads"], ["permissions", "Permissions"], ["about", "About"]] as const;
 
 type Contrast = "system" | "on" | "off";
@@ -954,6 +989,24 @@ const SORTS: [Sort, string, string][] = [
   ["size", "Size", "Largest files first."],
   ["date", "Newest", "Most recently downloaded first."],
 ];
+
+function Choices<T extends string | boolean>({ items, value, set }: { items: [T, string, string][]; value: T; set: (v: T) => void }) {
+  return <div className="choices">{items.map(([k, t, d]) => <button key={String(k)} aria-pressed={value === k} className={value === k ? "choice on" : "choice"} onClick={() => set(k)}><b>{t}</b><small>{d}</small></button>)}</div>;
+}
+const Swatches = ({ accent, setAccent }: { accent: string; setAccent: (a: string) => void }) => (
+  <div className="swatches">{ACCENTS.map(([c, n]) => <button key={n} aria-pressed={accent === c} aria-label={n} title={n} className={accent === c ? "swatch on" : "swatch"}
+    style={{ background: c || chosen(document.documentElement.style.colorScheme as Mode).p.accent }} onClick={() => setAccent(c)} />)}</div>);
+// A palette previewed in its own colours: its sky, its sun, its ground.
+const Sky = ({ p }: { p: Palette }) => <span className="sky" style={{ background: p.background, color: tokens(p).acc }}><Arc w={64} /></span>;
+
+function Palettes({ mode, pickPalette, remove }: { mode: Mode; pickPalette: (m: Mode, id: string) => void; remove: (p: Palette) => void }) {
+  const on = chosen(mode).id;
+  return <div className="palettes">{palettes(mode).map(({ id, p }) => (
+    <div className={id === on ? "tile on" : "tile"} key={id}>
+      <button aria-pressed={id === on} onClick={() => pickPalette(mode, id)}><Sky p={p} /><b style={{ background: p.surface, color: tokens(p).fg }}>{p.name}</b></button>
+      {id.startsWith("my:") && <button className="icon" title={"Remove " + p.name} aria-label={"Remove " + p.name} style={{ color: tokens(p).fg }} onClick={() => remove(p)}><Icon n="x" s={14} /></button>}
+    </div>))}</div>;
+}
 
 function About() {
   const [version, setVersion] = useState("");
@@ -988,12 +1041,21 @@ function useInstallPerm() {
 const PermRow = ({ title, desc, ok, grant }: { title: string; desc: string; ok: boolean; grant: () => void }) => (
   <div className="setrow perm"><div className="grow"><b>{title}</b><small>{desc}</small></div>
     <span className={ok ? "chip" : "chip warn"}>{ok ? "Granted" : "Not granted"}</span>
-    {!ok && <button className="primary sm" onClick={grant}>Grant</button>}</div>);
+    {!ok && <button className="primary" onClick={grant}>Grant</button>}</div>);
 const INSTALL_PERM: [string, string] = ["Install updates", "Lets Zenith install a new version it has downloaded. Without it, updating stops with an error."];
 
-function Settings({ user, site, signOut, dir, pick, reset, mode, setMode, notify, theme, setTheme, contrast, setContrast, updateMode, setUpdateMode, checkNow, checking, canUpdate, accent, setAccent, assignPages, setAssignPages, internalLinks, setInternalLinks, middleDownload, setMiddleDownload }: { user: string; site: string; signOut: () => void; dir: string | null; pick: () => Promise<string | null>; reset: () => void; mode: api.DlMode; setMode: (m: api.DlMode) => void; notify: (m: string) => void; theme: Theme; setTheme: (t: Theme) => void; contrast: Contrast; setContrast: (c: Contrast) => void; updateMode: api.UpdateMode; setUpdateMode: (m: api.UpdateMode) => void; checkNow: () => void; checking: boolean; canUpdate: boolean; accent: string; setAccent: (a: string) => void; assignPages: boolean; setAssignPages: (v: boolean) => void; internalLinks: boolean; setInternalLinks: (v: boolean) => void; middleDownload: boolean; setMiddleDownload: (v: boolean) => void }) {
+function Settings({ user, site, signOut, dir, pick, reset, mode, setMode, notify, theme, setTheme, contrast, setContrast, updateMode, setUpdateMode, checkNow, checking, canUpdate, accent, setAccent, assignPages, setAssignPages, internalLinks, setInternalLinks, middleDownload, setMiddleDownload, pickPalette, repaint }: { pickPalette: (m: Mode, id: string) => void; repaint: () => void; user: string; site: string; signOut: () => void; dir: string | null; pick: () => Promise<string | null>; reset: () => void; mode: api.DlMode; setMode: (m: api.DlMode) => void; notify: (m: string) => void; theme: Theme; setTheme: (t: Theme) => void; contrast: Contrast; setContrast: (c: Contrast) => void; updateMode: api.UpdateMode; setUpdateMode: (m: api.UpdateMode) => void; checkNow: () => void; checking: boolean; canUpdate: boolean; accent: string; setAccent: (a: string) => void; assignPages: boolean; setAssignPages: (v: boolean) => void; internalLinks: boolean; setInternalLinks: (v: boolean) => void; middleDownload: boolean; setMiddleDownload: (v: boolean) => void }) {
   const [tab, setTab] = useState<(typeof SETTINGS_TABS)[number][0]>("general");
   const perm = useInstallPerm();
+  const upload = async (file?: File) => {
+    if (!file) return;
+    try {
+      const p = parsePalette(await file.text());
+      savePalette(p); pickPalette(p.mode, "my:" + p.name);
+      notify(`${p.name} added to the ${p.mode} palettes`);
+    } catch (e) { notify(String(e).replace(/^Error: /, "")); }
+  };
+  const example = () => { const { name: _, mode, ...c } = chosen(document.documentElement.style.colorScheme as Mode).p; return JSON.stringify({ name: "My palette", mode, ...c }, null, 2); };
   const [files, setFiles] = useState<api.DlEntry[] | null>(null); const [confirm, setConfirm] = useState<string | null>(null);
   const [sort, setSort] = useState<Sort>((localStorage.getItem("dlSort") as Sort) || "name");
   const changeSort = (v: Sort) => { localStorage.setItem("dlSort", v); setSort(v); };
@@ -1022,27 +1084,37 @@ function Settings({ user, site, signOut, dir, pick, reset, mode, setMode, notify
       <section className="sec">
         <div className="sechead static">Updates</div>
         <div className="setrow col"><b>When an update is available</b>
-          <div className="choices">{UPDATE_MODES.map(([k, t, d]) => <button key={k} className={updateMode === k ? "choice on" : "choice"} onClick={() => setUpdateMode(k)}><b>{t}</b><small>{d}</small></button>)}</div></div>
+          <Choices items={UPDATE_MODES} value={updateMode} set={setUpdateMode} /></div>
         <div className="setrow"><div className="grow"><b>Check for updates now</b><small>{canUpdate ? "Downloads and installs from GitHub releases." : "In-app install isn't available for this package; updates open the release page."}</small></div>
           <button className="btn" disabled={checking} onClick={checkNow}>{checking ? "Checking…" : "Check now"}</button></div>
       </section>
       <section className="sec">
         <div className="sechead static">Courses</div>
         <div className="setrow col"><b>Assignments</b>
-          <div className="choices">{ASSIGN_PAGES.map(([k, t, d]) => <button key={String(k)} aria-pressed={assignPages === k} className={assignPages === k ? "choice on" : "choice"} onClick={() => setAssignPages(k)}><b>{t}</b><small>{d}</small></button>)}</div></div>
+          <Choices items={ASSIGN_PAGES} value={assignPages} set={setAssignPages} /></div>
         <div className="setrow col"><b>Moodle links</b>
-          <div className="choices">{INTERNAL_LINKS.map(([k, t, d]) => <button key={String(k)} aria-pressed={internalLinks === k} className={internalLinks === k ? "choice on" : "choice"} onClick={() => setInternalLinks(k)}><b>{t}</b><small>{d}</small></button>)}</div></div>
+          <Choices items={INTERNAL_LINKS} value={internalLinks} set={setInternalLinks} /></div>
       </section>
       </>)}
       {tab === "appearance" && (<>
       <section className="sec">
         <div className="sechead static">Appearance</div>
         <div className="setrow col"><b>Theme</b>
-          <div className="choices">{THEMES.map(([k, t, d]) => <button key={k} aria-pressed={theme === k} className={theme === k ? "choice on" : "choice"} onClick={() => setTheme(k)}><b>{t}</b><small>{d}</small></button>)}</div></div>
+          <Choices items={THEMES} value={theme} set={setTheme} /></div>
         <div className="setrow col"><div><b>High contrast</b><small>Stronger text and borders, plain colours and clear focus outlines</small></div>
-          <div className="choices">{CONTRASTS.map(([k, t, d]) => <button key={k} aria-pressed={contrast === k} className={contrast === k ? "choice on" : "choice"} onClick={() => setContrast(k)}><b>{t}</b><small>{d}</small></button>)}</div></div>
-        <div className="setrow col"><b>Accent colour</b>
-          <div className="swatches">{ACCENTS.map(([c, n]) => <button key={n} aria-pressed={accent === c} aria-label={n} title={n} className={accent === c ? "swatch on" : "swatch"} style={{ background: c || "#1f5c4a" }} onClick={() => setAccent(c)} />)}</div></div>
+          <Choices items={CONTRASTS} value={contrast} set={setContrast} /></div>
+        <div className="setrow col"><div><b>Accent colour</b><small>Replaces the palette's own accent until you pick another palette</small></div><Swatches accent={accent} setAccent={setAccent} /></div>
+      </section>
+      <section className="sec">
+        <div className="sechead static">Palettes</div>
+        {(["light", "dark"] as const).map((m) => <div className="setrow col" key={m}>
+          <div><b>{m === "light" ? "Light" : "Dark"}</b><small>{theme === "system" ? `Used while your device is ${m}` : theme === m ? "In use now" : `Picking one switches Zenith to ${m}`}</small></div>
+          <Palettes mode={m} pickPalette={pickPalette} remove={(p) => { removePalette(p); repaint(); }} /></div>)}
+        <div className="setrow col">
+          <div className="joinrow"><div className="grow"><b>Your own palette</b><small>Six colours in a JSON file. Zenith adjusts text that would be hard to read.</small></div>
+            <label className="btn">Upload palette…<input type="file" accept=".json,application/json" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} /></label></div>
+          <details><summary>What the file looks like</summary><p className="muted">This is the palette in use. Copy it, change the colours and upload it. "mode" is "light" or "dark".</p><pre>{example()}</pre></details>
+        </div>
       </section>
       </>)}
       {tab === "downloads" && (<>
@@ -1051,30 +1123,30 @@ function Settings({ user, site, signOut, dir, pick, reset, mode, setMode, notify
         <div className="setrow desk"><div className="grow"><b>Download folder</b><small>{shownDir ?? "…"}{!dir && shownDir ? " (default)" : ""}</small></div>
           <button className="btn" onClick={() => pick()}>Change…</button>
           {dir && <button className="btn" onClick={reset}>Use default</button>}
-          {shownDir && <button className="btn" onClick={() => api.openLocal(shownDir).catch(() => notify("That folder doesn't exist yet"))}>Open folder</button>}</div>
+          {shownDir && <button className="btn" onClick={() => api.openDownloadsDir().catch(() => notify("That folder doesn't exist yet"))}>Open folder</button>}</div>
         <div className="setrow col"><b>When a file is already saved</b>
-          <div className="choices">{MODES.map(([k, t, d]) => <button key={k} className={mode === k ? "choice on" : "choice"} onClick={() => setMode(k)}><b>{t}</b><small>{d}</small></button>)}</div></div>
+          <Choices items={MODES} value={mode} set={setMode} /></div>
         <div className="setrow col desk"><b>Middle-click a file</b>
-          <div className="choices">{MIDDLE_DOWNLOAD.map(([k, t, d]) => <button key={String(k)} aria-pressed={middleDownload === k} className={middleDownload === k ? "choice on" : "choice"} onClick={() => setMiddleDownload(k)}><b>{t}</b><small>{d}</small></button>)}</div></div>
+          <Choices items={MIDDLE_DOWNLOAD} value={middleDownload} set={setMiddleDownload} /></div>
       </section>
       <section className="sec">
         <div className="sechead static"><span>Saved files</span><span className="muted">{files ? `${plural(files.length)} · ${size(sum(files))}` : ""}</span></div>
         <div className="setrow col"><b>Sort by</b>
-          <div className="choices">{SORTS.map(([k, t, d]) => <button key={k} aria-pressed={sort === k} className={sort === k ? "choice on" : "choice"} onClick={() => changeSort(k)}><b>{t}</b><small>{d}</small></button>)}</div></div>
+          <Choices items={SORTS} value={sort} set={changeSort} /></div>
         {files && !files.length && <div className="setrow muted">Nothing downloaded yet.</div>}
         {groups.map(([course, list]) => (
           <div key={course} className="coursegroup">
             <div className="setrow"><div className="grow"><b>{course}</b><small>{plural(list.length)} · {size(sum(list))}</small></div>
               <button className="btn danger" onClick={() => ask("c:" + course, () => del(list.map((f) => f.path)))}>{confirm === "c:" + course ? "Click to confirm" : "Clear course"}</button></div>
             {list.map((f) => (
-              <div className="setrow file" key={f.path}>
+              <div className="setrow file" key={f.path} {...dragOut(f.name, async () => f.path)}>
                 <div className="grow">{f.name}<small>{size(f.size)} · {new Date(f.at * 1000).toLocaleDateString()}</small></div>
                 <button className="icon desk" title="Show in folder" onClick={() => api.revealFile(f.path).catch(() => notify("That file is no longer there"))}><Icon n="folder" /></button>
                 <button className="icon" title="Open" onClick={() => api.openLocal(f.path).catch((e) => notify(String(e)))}><Icon n="file" /></button>
                 <button className="icon" title="Delete" onClick={() => del([f.path])}><Icon n="trash" /></button>
               </div>))}
           </div>))}
-        {!!files?.length && <div className="setrow"><div className="grow muted">Only files Zenith downloaded are listed or removed; anything else in your folder is never touched. Files saved by older versions aren't tracked.</div>
+        {!!files?.length && <div className="setrow"><div className="grow muted"><span className="desk">Drag a file onto another app or folder to copy it there. </span>Only files Zenith downloaded are listed or removed; anything else in your folder is never touched. Files saved by older versions aren't tracked.</div>
           <button className="btn danger" onClick={() => ask("all", () => del())}>{confirm === "all" ? "Click to confirm" : "Delete all downloads"}</button></div>}
       </section>
       </>)}
@@ -1107,18 +1179,18 @@ function Setup({ theme, setTheme, contrast, setContrast, accent, setAccent, onDo
           <p className="muted">Pick how Zenith should appear, and the colour it uses for highlights. The whole window updates as you choose.</p>
           <div className="looks">{THEMES.map(([k, t, d]) => (
             <button key={k} aria-pressed={theme === k} className={theme === k ? "look on" : "look"} onClick={() => setTheme(k)}>
-              <div className={"thumb " + k}><i className="tb" /><i className="tc" /><i className="tc" /></div>
+              <span className="skies">{(k === "system" ? ["light", "dark"] as const : [k]).map((m) => <Sky key={m} p={palettes(m)[0].p} />)}</span>
               <b>{t}</b><small>{d}</small>
             </button>))}</div>
           <div className="accrow col"><b>Accent colour</b>
-            <div className="swatches">{ACCENTS.map(([c, n]) => <button key={n} aria-pressed={accent === c} aria-label={n} title={n} className={accent === c ? "swatch on" : "swatch"} style={{ background: c || "#1f5c4a" }} onClick={() => setAccent(c)} />)}</div></div>
+            <Swatches accent={accent} setAccent={setAccent} /></div>
         </>)}
         {step === 2 && (<>
           <h1>Make it comfortable</h1>
           <p className="muted">Turn on anything that helps you read and navigate more easily.</p>
           <div className="accrow col"><div><b>High contrast</b><small>Stronger text and borders, plain colours and clear focus outlines</small></div>
-          <div className="choices">{CONTRASTS.map(([k, t, d]) => <button key={k} aria-pressed={contrast === k} className={contrast === k ? "choice on" : "choice"} onClick={() => setContrast(k)}><b>{t}</b><small>{d}</small></button>)}</div></div>
-          <p className="muted small2">You can change all of this later in Settings.</p>
+          <Choices items={CONTRASTS} value={contrast} set={setContrast} /></div>
+          <p className="muted small2">You can change all of this later in Settings, where there are more palettes too.</p>
         </>)}
         {step === 3 && (<>
           <h1>Allow updates</h1>
@@ -1127,9 +1199,9 @@ function Setup({ theme, setTheme, contrast, setContrast, accent, setAccent, onDo
           <p className="muted small2">You can also do this later in Settings → Permissions.</p>
         </>)}
         <div className="setupnav">
-          {step > 0 ? <button className="btn" onClick={() => setStep(step - 1)}>Back</button> : <span style={{ width: 70 }} />}
+          {step > 0 ? <button className="btn" onClick={() => setStep(step - 1)}>Back</button> : <span />}
           <div className="pager">{Array.from({ length: last + 1 }, (_, i) => <i key={i} className={i === step ? "on" : ""} />)}</div>
-          <button className="primary" style={{ padding: "12px 22px" }} onClick={() => (step < last ? setStep(step + 1) : onDone())}>{step === 0 ? "Get started" : step < last ? "Next" : "Continue to login"}</button>
+          <button className="primary" onClick={() => (step < last ? setStep(step + 1) : onDone())}>{step === 0 ? "Get started" : step < last ? "Next" : "Continue to login"}</button>
         </div>
       </div>
     </div>);
@@ -1140,19 +1212,16 @@ type Overlay = { kind: "html" | "forum" | "assign" | "chat" | "conv"; title: str
 type View = { token: string; stack: api.Course[]; overlay: Overlay | null; settingsOpen: boolean; explore: boolean; messagesOpen: boolean };
 
 // Windows and X11 show a per-window icon; Wayland and macOS ignore it, so the error is dropped.
-async function tintWindowIcon(accent: string) {
+async function tintWindowIcon(fill: string) {
   const c = document.createElement("canvas"); c.width = c.height = 256;
   const x = c.getContext("2d")!, s = (p: string) => new Path2D(p);
   x.scale(0.25, 0.25);   // the same geometry as the 1024px src-tauri/icons/icon.svg
-  x.fillStyle = accent || "#1f5c4a";
+  x.fillStyle = fill;
   x.fill(s("M264 64H760A200 200 0 0 1 960 264V760A200 200 0 0 1 760 960H264A200 200 0 0 1 64 760V264A200 200 0 0 1 264 64Z"));
-  x.strokeStyle = "#7cc9a8"; x.lineWidth = 36;
-  x.stroke(s("M212 640A332 332 0 0 1 812 640"));
-  x.strokeStyle = "#eef3f0"; x.lineCap = "round";
-  x.stroke(s("M168 640H856"));
-  x.lineWidth = 18;
-  x.stroke(s("M512 528V640"));
-  x.fillStyle = "#eef3f0"; x.beginPath(); x.arc(512, 450, 80, 0, Math.PI * 2); x.fill();
+  x.lineWidth = 46; x.lineCap = "round";
+  x.strokeStyle = mix(fill, "#ffffff", 0.45); x.stroke(s("M512 366A252 252 0 0 1 764 618")); x.stroke(s("M212 726H812"));
+  x.strokeStyle = x.fillStyle = "#ffffff"; x.stroke(s("M260 618A252 252 0 0 1 512 366"));
+  x.beginPath(); x.arc(512, 366, 70, 0, Math.PI * 2); x.fill();
   const rgba = new Uint8Array(x.getImageData(0, 0, 256, 256).data);
   const img = await Image.new(rgba, 256, 256);
   await getCurrentWindow().setIcon(img);
@@ -1173,9 +1242,6 @@ export default function App() {
   const changeMiddleDownload = (v: boolean) => { localStorage.setItem("middleDownload", v ? "on" : "off"); setMiddleDownload(v); };
   const [theme, setThemeState] = useState<Theme>((localStorage.getItem("theme") as Theme) || "system");
   const [contrast, setContrastState] = useState<Contrast>(() => { const v = localStorage.getItem("contrast"); return v === "on" || v === "high" ? "on" : v === "off" ? "off" : "system"; });   // System by default
-  const [osHigh, setOsHigh] = useState(() => matchMedia("(prefers-contrast: more)").matches);
-  useEffect(() => { const mq = matchMedia("(prefers-contrast: more)"); const f = () => setOsHigh(mq.matches); mq.addEventListener("change", f); return () => mq.removeEventListener("change", f); }, []);
-  const high = contrast === "on" || (contrast === "system" && osHigh);
   const setTheme = (t: Theme) => { localStorage.setItem("theme", t); setThemeState(t); };
   const [accent, setAccentState] = useState(() => { const v = localStorage.getItem("accent") ?? ""; return ACCENTS.some(([c]) => c === v) ? v : ""; });
   const setAccent = (a: string) => { localStorage.setItem("accent", a); setAccentState(a); };
@@ -1183,18 +1249,19 @@ export default function App() {
   const [setup, setSetup] = useState(!seenSetup());
   useEffect(() => { if (session && setup) { localStorage.setItem("onboarded", "1"); setSetup(false); } }, [session]);   // existing users never see it
   const finishSetup = () => { localStorage.setItem("onboarded", "1"); setSetup(false); };
-  useEffect(() => {
-    const r = document.documentElement;
-    if (theme === "system") delete r.dataset.theme; else r.dataset.theme = theme;
-    if (high) r.dataset.contrast = "high"; else delete r.dataset.contrast;
-    if (accent) { r.dataset.accent = ""; r.style.setProperty("--a", accent); } else { delete r.dataset.accent; r.style.removeProperty("--a"); }
-  }, [theme, high, accent]);
-  useEffect(() => { if (!api.isMobile()) tintWindowIcon(accent).catch(() => {}); }, [accent]);
+  const [paint, setPaint] = useState(0); const repaint = () => setPaint((n) => n + 1);   // bumped when the chosen or saved palettes change
+  const pickPalette = (mode: Mode, id: string) => { localStorage.setItem("palette:" + mode, id); setAccent(""); if (theme !== "system") setTheme(mode); repaint(); };
+  useLayoutEffect(() => {
+    const f = () => { const { c0 } = applyLook(); if (!api.isMobile()) tintWindowIcon(c0).catch(() => {}); };
+    f(); DARK.addEventListener("change", f); MORE.addEventListener("change", f);
+    return () => { DARK.removeEventListener("change", f); MORE.removeEventListener("change", f); };
+  }, [theme, contrast, accent, paint]);
   const [explore, setExplore] = useState(false); const [enrolledIds, setEnrolledIds] = useState<Set<number>>(new Set());
   const [messagesOpen, setMessagesOpen] = useState(false);
   const [stack, setStack, back, clear] = useCourseStack<api.Course>(); const [q, setQ] = useState("");
   const open_ = stack[stack.length - 1] ?? null;
-  const [dir, setDir] = useState(localStorage.getItem("dlDir")); const [toast, setToast] = useState("");
+  const [dir, setDir] = useState<string | null>(null); const [toast, setToast] = useState("");
+  useEffect(() => { api.downloadDir().then(setDir).catch(() => {}); }, []);
   const [note, setNote] = useState("");   // auto-login warnings must survive the app being backgrounded for the browser
   const [offline, setOffline] = useState(api.isOffline());
   const offlineRef = useRef(offline); offlineRef.current = offline;
@@ -1289,7 +1356,9 @@ export default function App() {
     window.addEventListener("wheel", f, { passive: true });
     return () => window.removeEventListener("wheel", f);
   }, []);
-  const notify = useCallback((m: string) => { setToast(m); setTimeout(() => setToast(""), 3500); }, []);
+  const toastTimer = useRef(0);
+  const notify = useCallback((m: string) => { setToast(m); clearTimeout(toastTimer.current); toastTimer.current = window.setTimeout(() => setToast(""), 3500); }, []);
+  useEffect(() => { dragNote = notify; }, [notify]);
   useEffect(() => {
     // the WebView's own online flag can stay stale on Android, so poll the site as well (and on focus / network events)
     let live = true;
@@ -1427,12 +1496,13 @@ export default function App() {
     } catch { api.openWeb(`${session!.site}/course/view.php?id=${id}`); }
   };
   // Downloads a file from an assignment page; the course view keeps its own copy for its saved-file menu.
-  const openAttachment = async (f: api.FileItem, course: string, group: number) => {
+  const openAttachment = async (f: api.FileItem, course: string, group: number, open = true): Promise<string | undefined> => {
     const id = Date.now() + "-" + Math.random().toString(36).slice(2);
     setDl({ id, name: f.filename, done: 0, total: null });
     try {
-      const r = await api.download(id, f.fileurl, dir ?? "", `${course}/${group}`, f.filename, dlMode, f.timemodified);
-      notify(r.reused ? "Opened saved copy of " + f.filename : "Downloaded " + f.filename);
+      const r = await api.download(id, f.fileurl, dir ?? "", `${course}/${group}`, f.filename, dlMode, f.timemodified, false, open);
+      if (open) notify(r.reused ? "Opened saved copy of " + f.filename : "Downloaded " + f.filename);
+      return r.path;
     } catch (e) { notify("Download failed: " + (api.isOffline() ? "you're offline." : e)); }
     finally { setTimeout(() => setDl((d) => (d?.id === id ? null : d)), 400); }
   };
@@ -1469,8 +1539,8 @@ export default function App() {
     else if (t.kind === "forum" && t.instance) setOverlay({ kind: "forum", title: "Forum", id: t.id });
     else void openModuleLink(t, u.toString());
   };
-  const pick = async () => { const p = await open({ directory: true, title: "Choose download folder" }); if (typeof p === "string") { localStorage.setItem("dlDir", p); setDir(p); return p; } return null; };
-  const resetDir = () => { localStorage.removeItem("dlDir"); setDir(null); };
+  const pick = async () => { const p = await api.pickDownloadDir().catch(() => { notify("Couldn't choose a folder"); return null; }); if (p) { setDir(p); return p; } return null; };
+  const resetDir = () => { api.resetDownloadDir().catch(() => {}); setDir(null); };
 
   // Refresh: every page under <main> starts over (its key changes), the course list and the due list are fetched again
   const [rk, setRk] = useState(0); const [spin, setSpin] = useState(false);
@@ -1490,7 +1560,7 @@ export default function App() {
   return (
     <div className="app">
       <aside>
-        <div className="brand">Zenith</div>
+        <div className="brand"><Arc w={32} />Zenith</div>
         <nav>
           <button className={!explore && !settingsOpen && !messagesOpen ? "on" : ""} onClick={() => { setExplore(false); setSettingsOpen(false); setMessagesOpen(false); setOverlay(null); clear(); }}><Icon n="notes" />My courses</button>
           <button className={messagesOpen ? "on" : ""} onClick={() => { setMessagesOpen(true); setExplore(false); setSettingsOpen(false); setOverlay(null); clear(); }}><Icon n="chat" />Messages</button>
@@ -1512,11 +1582,11 @@ export default function App() {
             : overlay.kind === "chat"
             ? <ChatPage key={overlay.id} title={overlay.title} id={overlay.id!} cmid={overlay.cmid!} courseId={overlay.courseId!} me={info?.userid ?? 0} site={session.site} token={session.token} onLink={handleLink} onClose={back} />
             : overlay.kind === "assign"
-            ? <AssignRow key={overlay.assign!.id} page a={overlay.assign!} site={session.site} token={session.token} onLink={handleLink} getFile={(f) => openAttachment(f, overlay.course!, overlay.group!)} onSubmitted={() => setDueTick((n) => n + 1)} onClose={back} />
+            ? <AssignRow key={overlay.assign!.id} page a={overlay.assign!} site={session.site} token={session.token} onLink={handleLink} getFile={(f, open) => openAttachment(f, overlay.course!, overlay.group!, open)} onSubmitted={() => setDueTick((n) => n + 1)} onClose={back} />
             : <HtmlPage title={overlay.title} url={overlay.url!} site={session.site} token={session.token} onLink={handleLink} onClose={back} />
         ) : open_ ? (<>
           <div className="bar"><button className="icon" onClick={back}><Icon n="back" /></button><h1>{open_.fullname}</h1>{refreshBtn}</div>
-          <div className="banner" style={{ background: tone(open_.id) }}>{open_.shortname}</div>
+          <div className="banner" style={{ background: tone(open_.id) }}><span className="grow">{open_.shortname}{open_.progress != null && <small>{Math.round(open_.progress)}% complete</small>}</span>{open_.progress != null && <Arc at={open_.progress / 100} w={128} />}</div>
           <CourseView key={open_.id} dlMode={dlMode} c={open_} site={session.site} token={session.token} dir={dir} notify={notify} onLink={handleLink}
             onHtml={(title, url) => setOverlay({ kind: "html", title, url })} onForum={(title, id) => setOverlay({ kind: "forum", title, id })} setDl={setDl} onSubmitted={() => setDueTick((n) => n + 1)}
             onChat={(title, id, cmid, courseId) => setOverlay({ kind: "chat", title, id, cmid, courseId })}
@@ -1531,14 +1601,14 @@ export default function App() {
           <Settings user={info?.fullname ?? ""} site={info?.sitename ?? ""} signOut={signOut} dir={dir} pick={pick} reset={resetDir} mode={dlMode} setMode={changeMode} notify={notify} theme={theme} setTheme={setTheme} contrast={contrast} setContrast={setContrast}
             updateMode={updateMode} setUpdateMode={setUpdateMode} checkNow={() => void checkForUpdate(true)} checking={updatePhase === "checking"} canUpdate={canSelfUpdate} accent={accent} setAccent={setAccent}
             assignPages={assignPages} setAssignPages={changeAssignPages} internalLinks={internalLinks} setInternalLinks={changeInternalLinks}
-            middleDownload={middleDownload} setMiddleDownload={changeMiddleDownload} />
+            middleDownload={middleDownload} setMiddleDownload={changeMiddleDownload} pickPalette={pickPalette} repaint={repaint} />
         ) : (<>
           <div className="bar"><h1>My courses</h1>{refreshBtn}<input className="search" placeholder="Search courses…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
           {!!due.length && <section className="duecard" aria-label="Upcoming assignments">
             <div className="duehead"><b>Due soon</b><small>{due.length} upcoming</small></div>
-            {due.map((a) => <button className={"due " + (a.submitted === true ? "submitted" : a.submitted === false ? "pending" : "unknown")} key={a.id} onClick={() => assignPages ? setOverlay({ kind: "assign", title: a.name, assign: a, course: a.courseShort, group: a.cmid }) : openCourseById(a.courseId)}>
-              <span className="grow"><b>{a.name}</b><small>{a.courseShort} · {when(a.duedate)}</small></span>
-              <span className="duestatus">{a.submitted === true ? "Submitted" : a.submitted === false ? "Not submitted" : "Status unavailable"}</span>
+            {due.map((a) => <button className="due" key={a.id} onClick={() => assignPages ? setOverlay({ kind: "assign", title: a.name, assign: a, course: a.courseShort, group: a.cmid }) : openCourseById(a.courseId)}>
+              <span className="grow"><b>{a.name}</b><small>{[a.courseShort, when(a.duedate)].filter(Boolean).join(" · ")}</small></span>
+              <span className={a.submitted === true ? "chip" : a.submitted === false ? "chip warn" : "chip off"}>{a.submitted === true ? "Submitted" : a.submitted === false ? "Not submitted" : "Status unavailable"}</span>
             </button>)}
           </section>}
           <div className="tabs">{FILTERS.map(([k, l]) => <button key={k} className={filter === k ? "tab on" : "tab"} onClick={() => setFilter(k)}>{l}</button>)}</div>
@@ -1560,8 +1630,7 @@ export default function App() {
                       <button onClick={() => { setMenu(null); api.openWeb(`${session.site}/course/view.php?id=${c.id}`); }}><Icon n="ext" s={16} />Open in browser</button>
                     </div>)}
                   <div className="body"><b>{c.fullname}</b>
-                    {c.progress != null && <div className="prog"><i style={{ width: `${Math.round(c.progress)}%` }} /></div>}
-                    {c.progress != null && <small>{Math.round(c.progress)}% complete</small>}</div>
+                    {c.progress != null && <div className="prog"><Arc at={c.progress / 100} /><small>{Math.round(c.progress)}% complete</small></div>}</div>
                 </div>);
             })}</div>)}
           {!shown.length && !loading && <p className="muted pad">No courses in this view.</p>}
@@ -1574,9 +1643,9 @@ export default function App() {
             <small className={updatePhase === "error" ? "msg" : ""}>{updatePhase === "error" ? updateError : updatePhase === "downloading" ? (updateProgress?.total ? `${Math.round((updateProgress.done / updateProgress.total) * 100)}%` : size(updateProgress?.done ?? 0)) : updatePhase === "ready" ? "Install it now, or later." : "A newer version has been released."}</small>
             {updatePhase === "downloading" && <div className={updateProgress?.total ? "dlbar" : "dlbar indet"}>{updateProgress?.total ? <i style={{ width: `${Math.min(100, Math.round((updateProgress.done / updateProgress.total) * 100))}%` }} /> : <i />}</div>}
           </div>
-          {updatePhase === "available" && (canInstall(update) ? <button className="primary sm" onClick={() => void download()}>Download</button> : <button className="primary sm" onClick={() => api.openExternal(update.url)}>Open release page</button>)}
-          {updatePhase === "ready" && <button className="primary sm" onClick={() => void install()}>Install and restart</button>}
-          {updatePhase === "error" && <button className="primary sm" onClick={() => api.openExternal(update.url)}>Open release page</button>}
+          {updatePhase === "available" && (canInstall(update) ? <button className="primary" onClick={() => void download()}>Download</button> : <button className="primary" onClick={() => api.openExternal(update.url)}>Open release page</button>)}
+          {updatePhase === "ready" && <button className="primary" onClick={() => void install()}>Install and restart</button>}
+          {updatePhase === "error" && <button className="primary" onClick={() => api.openExternal(update.url)}>Open release page</button>}
           {updatePhase === "error" && updatePath && <button className="btn" onClick={() => void install()}>Try install</button>}
           {updatePhase !== "downloading" && updatePhase !== "installing" && <button className="icon" title={updatePhase === "error" ? "Later" : "Skip this version"} onClick={() => { if (updatePhase !== "error") localStorage.setItem("skipVersion", update.version); setUpdate(null); setUpdatePhase("idle"); }}><Icon n="x" /></button>}
         </div>)}

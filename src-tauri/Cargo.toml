@@ -19,6 +19,7 @@ serde_json = "1"
 base64 = "0.22"
 md5 = "0.7"
 uuid = { version = "1", features = ["v4"] }
+tokio = { version = "1", features = ["fs"] }
 tauri-plugin-dialog = "2.8.0"
 
 [profile.release]
@@ -34,14 +35,21 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 
+# Dragging a saved file out of the window. `drag` 2.2 needs a newer gtk than Tauri uses, so Linux calls gtk itself (start_drag in lib.rs).
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+drag = ">=2.1.1, <2.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 # Android has no keyring backend (the session goes to the app's private storage instead), see `secret` in lib.rs.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
-reqwest = { version = "0.12", features = ["json", "multipart"] }
+reqwest = { version = "0.12", features = ["json", "multipart", "stream"] }
 
 # Android: the system's OpenSSL isn't available to cross-compile against, so use rustls (bundled root certificates).
 [target.'cfg(target_os = "android")'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream"] }
 # opening a file in another app, and keeping the login in the Android Keystore (see MOBILE.md)
 tauri-plugin-android-native = { path = "plugins/android-native" }
 

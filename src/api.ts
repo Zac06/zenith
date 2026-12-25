@@ -63,11 +63,17 @@ export type DlEntry = { path: string; course: string; name: string; size: number
 export const download = (id: string, url: string, dir: string, subdir: string, filename: string, mode: DlMode, modified?: number, force = false, open = true) =>
   invoke<{ path: string; reused: boolean }>("download_file", { id, url, dir, subdir, filename, mode, modified: modified ?? null, force, open });
 export const defaultDownloadDir = () => invoke<string>("default_download_dir");
+// The chosen folder lives in the Rust side, so the page can't name an arbitrary save path.
+export const downloadDir = () => invoke<string | null>("download_dir");
+export const pickDownloadDir = () => invoke<string | null>("pick_download_dir");
+export const resetDownloadDir = () => invoke<void>("reset_download_dir");
+export const openDownloadsDir = () => invoke<void>("open_downloads_dir");
 export const listDownloads = () => invoke<DlEntry[]>("list_downloads");
 export const deleteDownloads = (paths?: string[]) => invoke<number>("delete_downloads", { paths: paths ?? null });
 export const openLocal = (path: string) => invoke<void>("open_local", { path });
 export const openPicked = (path: string) => invoke<void>("open_picked", { path });
 export const revealFile = (path: string) => invoke<void>("reveal_file", { path });
+export const dragFile = (path: string) => invoke<void>("drag_file", { path });
 export const courseById = async (id: number) =>
   (await ws<{ courses: Course[] }>("core_course_get_courses_by_field", { field: "id", value: String(id) })).courses[0];
 let onNote: (m: string) => void = () => {};

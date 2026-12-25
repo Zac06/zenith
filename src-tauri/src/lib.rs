@@ -30,11 +30,20 @@ fn net_err(e: reqwest::Error) -> String {
     e.without_url().to_string()
 }
 
-/// Programs and scripts: a file saved by the app has no "downloaded from the internet" mark, so these are shown in
-/// their folder instead of being started by a click.
-const RUNNABLE: &[&str] = &[
-    "exe", "msi", "bat", "cmd", "com", "scr", "pif", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta",
-    "lnk", "reg", "cpl", "jar", "sh", "bash", "py", "command", "app", "pkg", "apk", "appimage", "desktop", "run",
+/// A saved file has no "downloaded from the internet" mark, so only formats the system shows rather than runs are
+/// started by a click. Everything else (programs, scripts, macro-enabled Office, svg, ...) is shown in its folder.
+const OPENABLE: &[&str] = &[
+    // documents
+    "pdf", "txt", "md", "markdown", "csv", "tsv", "json", "xml", "yaml", "yml", "toml", "log", "tex", "rst", "doc",
+    "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "epub",
+    // images: svg can carry script, so it is left out on purpose
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "ico",
+    // audio and video
+    "mp3", "m4a", "aac", "ogg", "opus", "wav", "flac", "mp4", "m4v", "mkv", "webm", "mov", "avi",
+    // archives (opening one runs nothing inside it)
+    "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst",
+    // plain source read in an editor
+    "rs", "c", "h", "cc", "cpp", "hpp", "java", "kt", "go", "swift", "ts", "tsx", "jsx", "html", "htm", "css",
 ];
 
 /// Serialises read-modify-write of downloads.json, so two downloads finishing together keep both entries.
@@ -289,10 +298,13 @@ fn pending_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
+/// A login attempt older than this cannot complete: 10 minutes is enough for a browser login and 2FA.
+const PENDING_TTL: u64 = 10 * 60;
+
 fn save_pending(dir: &std::path::Path, site: &str, signature_site: &str, passport: &str) -> Result<(), String> {
     std::fs::write(
         dir.join("sso_pending.json"),
-        format!("{site}\n{signature_site}\n{passport}"),
+        format!("{site}\n{signature_site}\n{passport}\n{}", now_secs()),
     )
     .map_err(|e| e.to_string())
 }
@@ -301,11 +313,14 @@ fn read_pending(dir: &std::path::Path) -> Option<(String, String, String)> {
     let text = std::fs::read_to_string(dir.join("sso_pending.json")).ok()?;
     let mut lines = text.lines();
     let site = lines.next()?.to_string();
-    let second = lines.next()?.to_string();
-    let (signature_site, passport) = match lines.next() {
-        Some(passport) => (second, passport.to_string()),
-        None => (site.clone(), second), // pending file written by an older version
-    };
+    let signature_site = lines.next()?.to_string();
+    let passport = lines.next()?.to_string();
+    // older files had no timestamp; treat them as expired
+    let at = lines.next()?.parse::<u64>().ok()?;
+    if now_secs().saturating_sub(at) > PENDING_TTL {
+        clear_pending(dir);
+        return None;
+    }
     Some((site, signature_site, passport))
 }
 fn clear_pending(dir: &std::path::Path) {
@@ -489,10 +504,62 @@ fn load_manifest(app: &AppHandle) -> Vec<DlEntry> {
         .unwrap_or_default()
 }
 fn save_manifest(app: &AppHandle, m: &[DlEntry]) {
-    if let Some(p) = manifest_path(app) {
-        if let Ok(j) = serde_json::to_string(m) {
-            let _ = std::fs::write(p, j);
-        }
+    let Some(p) = manifest_path(app) else { return };
+    let Ok(j) = serde_json::to_string(m) else { return };
+    let tmp = p.with_extension("json.tmp");
+    if std::fs::write(&tmp, &j).is_err() {
+        return;
+    }
+    // shortcut: on Windows a crash between removing and renaming loses the saved list (the files stay), upgrade
+    // with a journal if that ever matters
+    #[cfg(windows)]
+    let _ = std::fs::remove_file(&p);
+    let _ = std::fs::rename(&tmp, &p);
+}
+fn settings_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    manifest_path(app).map(|p| p.with_file_name("download_dir.txt"))
+}
+/// The folder chosen in Settings; kept here so the page cannot name an arbitrary write path.
+fn chosen_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    settings_path(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+}
+#[cfg(desktop)]
+fn download_folder(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    match chosen_dir(app) {
+        Some(p) => Ok(p),
+        None => default_dir(app),
+    }
+}
+/// A temp name of our own for each transfer: two downloads of the same file must not write the same `.part`.
+fn part_path(path: &std::path::Path) -> std::path::PathBuf {
+    let mut p = path.as_os_str().to_os_string();
+    p.push(format!(".{}.part", uuid::Uuid::new_v4().simple()));
+    std::path::PathBuf::from(p)
+}
+
+/// A file name that is safe on every OS, including Windows' reserved device names and its dropped trailing dots.
+fn clean_name(x: &str) -> String {
+    let c: String = x
+        .chars()
+        .map(|c| if "/\\:*?\"<>|".contains(c) { '_' } else { c })
+        .collect();
+    let c = c.trim().trim_end_matches(['.', ' ']).to_string();
+    if c.is_empty() || c == "." || c == ".." {
+        return "_".into();
+    }
+    let stem = c.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    if reserved {
+        format!("_{c}")
+    } else {
+        c
     }
 }
 fn now_secs() -> u64 {
@@ -603,25 +670,25 @@ fn open_file(app: &AppHandle, path: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Opens a saved course file with its default app, except programs and scripts, which are shown in their folder.
+/// Opens a saved course file with its default app when the format is on the allow-list; otherwise shows it in its folder.
 fn open_saved(app: &AppHandle, path: &str) -> Result<(), String> {
     let ext = std::path::Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if !RUNNABLE.contains(&ext.as_str()) {
+    if OPENABLE.contains(&ext.as_str()) {
         return launch(app, path);
     }
     #[cfg(desktop)]
-    return reveal_file(app.clone(), path.to_string());
+    return reveal_path(app, path);
     #[cfg(mobile)]
     return Ok(());
 }
 
-/// The page may only open files this app saved (or a folder): it never gets to start an arbitrary path.
+/// The page may only open files this app saved: a path is trusted only when downloads.json lists it and it exists.
 fn is_ours(app: &AppHandle, path: &str) -> bool {
-    !std::path::Path::new(path).is_file() || load_manifest(app).iter().any(|e| e.path == path)
+    std::path::Path::new(path).is_file() && load_manifest(app).iter().any(|e| e.path == path)
 }
 
 #[tauri::command]
@@ -691,6 +758,45 @@ fn default_download_dir(app: AppHandle) -> Result<String, String> {
     default_dir(&app).map(|p| p.to_string_lossy().to_string())
 }
 
+/// The folder chosen in Settings, or null when the default is used.
+#[tauri::command]
+fn download_dir(app: AppHandle) -> Option<String> {
+    chosen_dir(&app).map(|p| p.to_string_lossy().to_string())
+}
+
+/// Asks the OS for the download folder. The choice stays here, not in the page.
+#[tauri::command]
+async fn pick_download_dir(app: AppHandle) -> Result<Option<String>, String> {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let Some(p) = app.dialog().file().blocking_pick_folder() else {
+            return Ok(None);
+        };
+        let p = p.into_path().map_err(|e| e.to_string())?;
+        let s = p.to_string_lossy().to_string();
+        if let Some(f) = settings_path(&app) {
+            std::fs::write(f, &s).map_err(|e| e.to_string())?;
+        }
+        return Ok(Some(s));
+    }
+    #[cfg(mobile)]
+    {
+        let _ = &app;
+        return Ok(None);
+    }
+}
+
+#[tauri::command]
+fn reset_download_dir(app: AppHandle) {
+    #[cfg(desktop)]
+    if let Some(p) = settings_path(&app) {
+        let _ = std::fs::remove_file(p);
+    }
+    #[cfg(mobile)]
+    let _ = &app;
+}
+
 /// Saves a Moodle file to <dir>/<subdir>/<filename> and opens it with the OS default app.
 /// mode: "always" = download every time, "reuse" = open the saved copy if present,
 /// "updated" = reuse unless Moodle's copy (timemodified) is newer than the saved file.
@@ -718,30 +824,23 @@ async fn download_file(
     if !same_origin(&s.site, &url) {
         return Err("Refusing to download from a different host".into());
     }
-    let clean = |x: &str| {
-        let c = x
-            .chars()
-            .map(|c| if "/\\:*?\"<>|".contains(c) { '_' } else { c })
-            .collect::<String>()
-            .trim()
-            .to_string();
-        // ".." would step out of the folder
-        if c == "." || c == ".." { "_".to_string() } else { c }
-    };
-    // empty dir = the default folder (system Downloads/Zenith); the folder is chosen in Settings only
+    // empty dir = the default folder; a non-empty one must be the folder chosen in Settings, so a page cannot
+    // write anywhere it likes
     let mut path = if dir.trim().is_empty() {
         default_dir(&app)?
-    } else {
+    } else if chosen_dir(&app).as_deref() == Some(std::path::Path::new(&dir)) {
         std::path::PathBuf::from(dir)
+    } else {
+        return Err("Refusing to save to a folder that was not chosen in Settings".into());
     };
     // "Course/12" = a folder per course and per activity, so same-named files in different activities don't collide
-    let parts: Vec<String> = subdir.split('/').map(|x| clean(x)).filter(|x| !x.is_empty()).collect();
+    let parts: Vec<String> = subdir.split('/').map(clean_name).filter(|x| !x.is_empty()).collect();
     if parts.is_empty() {
         path.push("Moodle");
     }
     path.extend(parts);
     std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-    path.push(clean(&filename));
+    path.push(clean_name(&filename));
     let p = path.to_string_lossy().to_string();
 
     if path.is_file() && mode != "always" && !force.unwrap_or(false) {
@@ -802,9 +901,7 @@ async fn download_file(
     let total = resp.content_length();
     emit_progress(&app, &id, 0, total);
     // write beside the target and rename, so an interrupted write never leaves a truncated "saved" file
-    let mut part = path.clone().into_os_string();
-    part.push(".part");
-    let part = std::path::PathBuf::from(part);
+    let part = part_path(&path);
     let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
     use std::io::Write;
     let mut done = 0u64;
@@ -896,22 +993,99 @@ fn open_local(app: AppHandle, path: String) -> Result<(), String> {
     open_saved(&app, &path)
 }
 
-/// Opens a file the user picked to upload. It is not a download, so it is not in downloads.json.
-#[tauri::command]
-fn open_picked(app: AppHandle, path: String) -> Result<(), String> {
-    open_saved(&app, &path)
-}
-
-/// Shows a saved file in the desktop's file manager. Phones have no user-visible download folder.
+/// Starts a native drag of a saved file, so it can be dropped on another app or a folder. Desktop only.
 #[cfg(desktop)]
 #[tauri::command]
-fn reveal_file(app: AppHandle, path: String) -> Result<(), String> {
-    let p = std::path::Path::new(&path);
-    if !p.exists() {
-        return Err("That file is no longer there".into());
-    }
+async fn drag_file(app: AppHandle, window: tauri::WebviewWindow, path: String) -> Result<(), String> {
     if !is_ours(&app, &path) {
         return Err("That file was not saved by Zenith".into());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let win = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(start_drag(&win, path.into()));
+        })
+        .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+#[cfg(mobile)]
+#[tauri::command]
+fn drag_file(_path: String) -> Result<(), String> {
+    Err("Not available on this device".into())
+}
+#[cfg(target_os = "linux")]
+fn start_drag(win: &tauri::WebviewWindow, path: std::path::PathBuf) -> Result<(), String> {
+    use gtk::{gdk, glib, prelude::*};
+    let w = win.gtk_window().map_err(|e| e.to_string())?;
+    let uri = glib::filename_to_uri(&path, None).map_err(|e| e.to_string())?;
+    let targets = gtk::TargetList::new(&[gtk::TargetEntry::new("text/uri-list", gtk::TargetFlags::empty(), 0)]);
+    let ctx = w
+        .drag_begin_with_coordinates(&targets, gdk::DragAction::COPY, 1, None, -1, -1)
+        .ok_or("Couldn't start dragging")?;
+    ctx.drag_set_icon_name("text-x-generic", 0, 0);
+    let data = w.connect_drag_data_get(move |_, _, sel, _, _| {
+        sel.set_uris(&[uri.as_str()]);
+    });
+    // drag-end comes after the target has read the file name, so only then are the handlers removed
+    let ids = std::rc::Rc::new(std::cell::RefCell::new(vec![data]));
+    let own = ids.clone();
+    let end = w.connect_drag_end(move |w, _| {
+        for id in own.borrow_mut().drain(..) {
+            w.disconnect(id);
+        }
+    });
+    ids.borrow_mut().push(end);
+    Ok(())
+}
+#[cfg(any(windows, target_os = "macos"))]
+fn start_drag(win: &tauri::WebviewWindow, path: std::path::PathBuf) -> Result<(), String> {
+    drag::start_drag(
+        win,
+        drag::DragItem::Files(vec![path]),
+        drag::Image::Raw(include_bytes!("../icons/64x64.png").to_vec()),
+        |_, _| {},
+        drag::Options::default(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The page only gets to show a picked file in its folder, never to start it.
+#[tauri::command]
+fn open_picked(app: AppHandle, path: String) -> Result<(), String> {
+    if !std::path::Path::new(&path).is_file() {
+        return Err("That file is no longer there".into());
+    }
+    #[cfg(desktop)]
+    return reveal_path(&app, &path);
+    #[cfg(mobile)]
+    return open_saved(&app, &path); // a phone has no file manager
+}
+
+/// Opens the folder chosen in Settings (or the default one) in the desktop's file manager.
+#[tauri::command]
+fn open_downloads_dir(app: AppHandle) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        let p = download_folder(&app)?;
+        if !p.is_dir() {
+            return Err("That folder doesn't exist yet".into());
+        }
+        return launch(&app, &p.to_string_lossy());
+    }
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Err("Not available on this device".into())
+    }
+}
+
+/// Shows a file in the desktop's file manager.
+#[cfg(desktop)]
+fn reveal_path(app: &AppHandle, path: &str) -> Result<(), String> {
+    let p = std::path::Path::new(path);
+    if !p.exists() {
+        return Err("That file is no longer there".into());
     }
     #[cfg(target_os = "macos")]
     let _ = &app;
@@ -920,7 +1094,7 @@ fn reveal_file(app: AppHandle, path: String) -> Result<(), String> {
         use std::process::{Command, Stdio};
         Command::new("open")
             .arg("-R")
-            .arg(&path)
+            .arg(path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -944,8 +1118,17 @@ fn reveal_file(app: AppHandle, path: String) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let parent = p.parent().ok_or("That file has no folder")?;
-        launch(&app, &parent.to_string_lossy())
+        launch(app, &parent.to_string_lossy())
     }
+}
+/// Shows a saved file in the desktop's file manager. Phones have no user-visible download folder.
+#[cfg(desktop)]
+#[tauri::command]
+fn reveal_file(app: AppHandle, path: String) -> Result<(), String> {
+    if !is_ours(&app, &path) {
+        return Err("That file was not saved by Zenith".into());
+    }
+    reveal_path(&app, &path)
 }
 #[cfg(not(desktop))]
 #[tauri::command]
@@ -967,7 +1150,7 @@ async fn fetch_content(state: State<'_, AppState>, url: String) -> Result<String
     }
     let mut u = reqwest::Url::parse(&url).map_err(|e| e.to_string())?;
     u.query_pairs_mut().append_pair("token", &s.token);
-    let resp = http()
+    let mut resp = http()
         .get(u)
         .timeout(std::time::Duration::from_secs(45))
         .send()
@@ -975,12 +1158,20 @@ async fn fetch_content(state: State<'_, AppState>, url: String) -> Result<String
         .map_err(net_err)?
         .error_for_status()
         .map_err(net_err)?;
-    let bytes = resp.bytes().await.map_err(net_err)?;
     // 4 MB is far beyond a normal resource page and keeps a wrong file from freezing the UI
-    if bytes.len() > 4 * 1024 * 1024 {
+    const MAX: usize = 4 * 1024 * 1024;
+    if resp.content_length().map_or(false, |n| n > MAX as u64) {
         return Err("That page is too large to show in the app".into());
     }
-    String::from_utf8(bytes.to_vec()).map_err(|_| "That file is not readable HTML".into())
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(net_err)? {
+        if body.len() + chunk.len() > MAX {
+            return Err("That page is too large to show in the app".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    // some Moodle pages are Latin-1: show their text instead of failing the whole page
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// Uploads one local file into the user's Moodle draft area and returns the draft item id (reuse it for more files).
@@ -1002,7 +1193,15 @@ async fn upload_draft_file(
         .ok_or("That is not a file")?
         .to_string_lossy()
         .to_string();
-    let bytes = std::fs::read(p).map_err(|e| format!("Can't read {name}: {e}"))?;
+    let file = tokio::fs::File::open(p)
+        .await
+        .map_err(|e| format!("Can't read {name}: {e}"))?;
+    let len = file
+        .metadata()
+        .await
+        .map_err(|e| format!("Can't read {name}: {e}"))?
+        .len();
+    // stream the file instead of reading it into memory; no total timeout, so a large upload on a slow link is fine
     // The mobile service sets uploadfiles=1, but it does not include core_files_upload; this is Moodle's supported upload path.
     let form = reqwest::multipart::Form::new()
         .text("token", s.token)
@@ -1010,11 +1209,10 @@ async fn upload_draft_file(
         .text("filepath", "/")
         .part(
             "file_1",
-            reqwest::multipart::Part::bytes(bytes).file_name(name),
+            reqwest::multipart::Part::stream_with_length(file, len).file_name(name),
         );
     let v: Value = http()
         .post(format!("{}/webservice/upload.php", s.site))
-        .timeout(std::time::Duration::from_secs(120))
         .multipart(form)
         .send()
         .await
@@ -1428,11 +1626,15 @@ pub fn run() {
             logout,
             download_file,
             default_download_dir,
+            download_dir,
+            pick_download_dir,
+            reset_download_dir,
             screenshot_mode,
             is_mobile,
             natural_scroll,
             open_external,
             open_authed,
+            open_downloads_dir,
             check_update,
             can_self_update,
             download_update,
@@ -1443,6 +1645,7 @@ pub fn run() {
             delete_downloads,
             open_local,
             open_picked,
+            drag_file,
             reveal_file,
             fetch_content,
             upload_draft_file
@@ -1460,7 +1663,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{callback_matches, clear_pending, normalize_site, parse_ver, read_pending, require_https, same_origin, save_pending, uploaded_itemid, RUNNABLE};
+    use super::{callback_matches, clean_name, clear_pending, normalize_site, part_path, parse_ver, read_pending, require_https, same_origin, save_pending, uploaded_itemid, OPENABLE};
     #[test]
     fn site_address_cleanup() {
         for (typed, want) in [
@@ -1485,9 +1688,29 @@ mod tests {
         assert!(parse_ver("0.2.3") == parse_ver("v0.2.3"));
     }
     #[test]
-    fn programs_are_not_opened() {
-        assert!(RUNNABLE.contains(&"exe") && RUNNABLE.contains(&"bat"));
-        assert!(!RUNNABLE.contains(&"pdf") && !RUNNABLE.contains(&"docx"));
+    fn programs_and_macros_are_not_opened() {
+        for ext in ["pdf", "docx", "xlsx", "odt", "mp4", "zip"] {
+            assert!(OPENABLE.contains(&ext), "{ext}");
+        }
+        for ext in ["exe", "bat", "sh", "js", "docm", "xlsm", "pptm", "chm", "svg", "jar"] {
+            assert!(!OPENABLE.contains(&ext), "{ext}");
+        }
+    }
+    #[test]
+    fn file_names_are_safe_on_windows() {
+        assert_eq!(clean_name("CON.txt"), "_CON.txt");
+        assert_eq!(clean_name("lpt9"), "_lpt9");
+        assert_eq!(clean_name("a. "), "a");
+        assert_eq!(clean_name(".."), "_");
+        assert_eq!(clean_name("a/b:c"), "a_b_c");
+    }
+    #[test]
+    fn each_transfer_gets_its_own_part_file() {
+        let p = std::path::Path::new("/tmp/report.pdf");
+        let a = part_path(p);
+        assert_ne!(a, part_path(p));
+        assert!(a.to_string_lossy().starts_with("/tmp/report.pdf."));
+        assert!(a.to_string_lossy().ends_with(".part"));
     }
     #[test]
     fn origin_check() {
@@ -1527,6 +1750,19 @@ mod tests {
         );
         clear_pending(&dir);
         assert_eq!(read_pending(&dir), None); // one attempt answers one callback
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn pending_login_expires() {
+        let dir = std::env::temp_dir().join(format!("zenith-expire-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("sso_pending.json");
+        std::fs::write(&f, "https://moodle.uni.edu\nhttps://moodle.uni.edu\nabc123").unwrap();
+        assert_eq!(read_pending(&dir), None); // an older version's file has no timestamp
+        let old = super::now_secs() - super::PENDING_TTL - 1;
+        std::fs::write(&f, format!("https://moodle.uni.edu\nhttps://moodle.uni.edu\nabc123\n{old}")).unwrap();
+        assert_eq!(read_pending(&dir), None);
+        assert!(!f.exists()); // an expired attempt is cleared, not left around
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
