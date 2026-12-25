@@ -56,7 +56,10 @@ aside{background:var(--side);border-right:1px solid var(--line);padding:18px 12p
 nav{display:flex;flex-direction:column;gap:2px}
 nav button{display:flex;align-items:center;gap:12px;min-height:var(--h);padding:6px 12px;border-radius:var(--r);width:100%}
 nav button:hover{background:var(--tint)}nav button.on{background:var(--tint);color:var(--accfg);font-weight:600}
-.user{display:flex;align-items:center;gap:10px;padding:12px 0 0 8px;border-top:1px solid var(--line)}.user span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.user{display:flex;align-items:center;gap:4px;padding:10px 0 0;border-top:1px solid var(--line)}.user .account{flex:1;min-width:0;padding:6px 8px;border-radius:var(--r)}
+.account{display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px;text-align:left}.account:hover{background:var(--tint)}.account:hover .avatar{background:var(--card)}
+.account .grow{min-width:0}.account :is(b,small){display:block;overflow-wrap:anywhere;white-space:normal}.account>svg{flex:none;color:var(--accfg)}
+#accounts{position:fixed;inset:auto auto calc(96px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));width:300px;max-height:70vh;overflow:auto;color:inherit}
 .avatar{width:34px;height:34px;flex:none;border-radius:50%;background:var(--tint);color:var(--accfg);display:grid;place-items:center;font-size:13px;font-weight:600}
 main{overflow:auto;padding:26px calc(max(36px,(100% - 1160px)/2) + env(safe-area-inset-right)) 32px calc(max(36px,(100% - 1160px)/2) + env(safe-area-inset-left))}
 .bar{display:flex;align-items:center;gap:10px;min-height:var(--h);margin-bottom:20px}.bar h1{flex:1;min-width:0;overflow-wrap:anywhere}.search{max-width:260px}

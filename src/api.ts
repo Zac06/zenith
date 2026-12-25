@@ -17,10 +17,12 @@ export const isOffline = () => net.down || !navigator.onLine;
 let onNet: () => void = () => {};
 export const setNetHandler = (f: () => void) => { onNet = f; };
 const NETERR = /error sending request|timed out|dns error|connection (refused|reset|closed)|network is unreachable/i;
+let leaving = false;
 const invoke = <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> =>
-  (demo ? (fake(cmd, args) as Promise<T>) : real<T>(cmd, args)).catch((e) => { if (NETERR.test(String(e))) { net.down = true; onNet(); } throw e; });
+  leaving ? new Promise<T>(() => {}) : (demo ? (fake(cmd, args) as Promise<T>) : real<T>(cmd, args)).catch((e) => { if (NETERR.test(String(e))) { net.down = true; onNet(); } throw e; });
 
-export type Session = { site: string; token: string };
+export type Account = { id: string; site: string };
+export type Session = Account & { token: string; accounts: Account[] };
 export type Info = { userid: number; fullname: string; sitename: string };
 export type Filter = "all" | "inprogress" | "future" | "past" | "favourites" | "hidden";
 export type Course = { id: number; fullname: string; shortname: string; progress?: number | null; courseimage?: string; isfavourite?: boolean; hidden?: boolean };
@@ -35,7 +37,12 @@ export const loginPassword = (site: string, username: string, password: string) 
   invoke<void>("login_password", { site, username, password });
 export const getSession = () => invoke<Session | null>("get_session");
 export const takeSsoError = () => invoke<string | null>("take_sso_error");
-export const logout = () => invoke<void>("logout");
+// Another account means a fresh page: nothing on screen, and no answer still on its way, may end up under the wrong one.
+// Until the reload happens, `leaving` holds back calls that would already go to the new site.
+const change = (cmd: string, id: string, last?: () => void) => { const p = invoke<void>(cmd, { id }); leaving = true; return p.then(() => { last?.(); location.reload(); }, (e) => { leaving = false; throw e; }); };
+export const switchAccount = (id: string) => change("switch_account", id);
+export const logout = (id: string, clearSaved: () => void) => change("logout", id, clearSaved);
+export const isDemo = () => demo;
 
 const ws = <T,>(fn: string, params: Record<string, string> = {}) => invoke<T>("ws_call", { function: fn, params });
 // demo mode answers null, which must not read as "offline"

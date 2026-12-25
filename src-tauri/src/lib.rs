@@ -64,16 +64,79 @@ struct Session {
     #[serde(default)]
     private_token: Option<String>,
 }
+impl Session {
+    /// Names the account in the page (which keeps saved pages per account) without giving the token away.
+    fn id(&self) -> String {
+        format!("{:x}", md5::compute(format!("{}\n{}", self.site, self.token)))[..12].to_string()
+    }
+}
+
+/// Every signed-in account, saved together as one secret. `active` is the one in use.
+/// shortcut: Windows limits a keychain entry to 2560 bytes, about 6 accounts; past that `secret` falls back to its
+/// private file. Give each account its own entry if anyone gets there.
+#[derive(Default, Serialize, Deserialize)]
+struct Accounts {
+    active: usize,
+    list: Vec<Session>,
+}
+impl Accounts {
+    fn parse(json: &str) -> Self {
+        serde_json::from_str(json)
+            // up to 0.2.7 the secret was a single login
+            .or_else(|_| serde_json::from_str::<Session>(json).map(|s| Accounts { active: 0, list: vec![s] }))
+            .unwrap_or_default()
+    }
+    fn load(app: &AppHandle) -> Self {
+        secret::get(app).map(|j| Self::parse(&j)).unwrap_or_default()
+    }
+    fn save(&self, app: &AppHandle) {
+        if self.list.is_empty() {
+            secret::del(app);
+        } else if let Ok(json) = serde_json::to_string(self) {
+            secret::set(app, &json);
+        }
+    }
+    fn current(&self) -> Option<Session> {
+        self.list.get(self.active).or(self.list.first()).cloned()
+    }
+    /// Adds an account and makes it the active one. Moodle hands the same token out again to the same user.
+    fn add(&mut self, mut s: Session) {
+        match self.list.iter().position(|x| x.id() == s.id()) {
+            Some(i) => {
+                s.private_token = s.private_token.or(self.list[i].private_token.take());
+                self.list[i] = s;
+                self.active = i;
+            }
+            None => {
+                self.list.push(s);
+                self.active = self.list.len() - 1;
+            }
+        }
+    }
+    fn select(&mut self, id: &str) -> bool {
+        let i = self.list.iter().position(|x| x.id() == id);
+        self.active = i.unwrap_or(self.active);
+        i.is_some()
+    }
+    /// Removing the active account moves on to the first of the others.
+    fn remove(&mut self, id: &str) {
+        let current = self.current().map(|s| s.id());
+        self.list.retain(|x| x.id() != id);
+        self.active = self.list.iter().position(|x| Some(x.id()) == current).unwrap_or(0);
+    }
+}
 
 #[derive(Default)]
 struct AppState {
+    /// The active account. Hold this lock while changing the saved accounts, so two changes can't overwrite each other.
     session: Mutex<Option<Session>>,
-    last_autologin: Mutex<Option<std::time::Instant>>,
+    /// When each account (by id) last got a browser login key.
+    last_autologin: Mutex<HashMap<String, std::time::Instant>>,
     // deep links handled before the page loads cannot reach a listener, so the error waits here for the login screen
     sso_error: Mutex<Option<String>>,
 }
 
-/// Where the login session is kept: the OS keychain (Windows, macOS, iOS, Linux), or, when there is no usable
+/// Where the logins are kept: the OS keychain (Windows, macOS, iOS, Linux), or, when there is no usable
 /// keychain backend (a bare Linux desktop with no Secret Service), a private file in the app's config folder.
 /// The file is readable by the user alone (0600) but not encrypted; a keychain password would be no better,
 /// since the app would have to remember it anyway.
@@ -225,10 +288,13 @@ fn same_origin(site: &str, url: &str) -> bool {
 }
 
 fn store(app: &AppHandle, session: Session) {
-    if let Ok(json) = serde_json::to_string(&session) {
-        secret::set(app, &json);
-    }
-    *app.state::<AppState>().session.lock().unwrap() = Some(session);
+    let state = app.state::<AppState>();
+    let mut active = state.session.lock().unwrap();
+    // read from the secret: a login link can start the app, before anything else has loaded the accounts
+    let mut all = Accounts::load(app);
+    all.add(session);
+    all.save(app);
+    *active = all.current();
 }
 
 /// Returns { site, config } where config.typeoflogin: 1=app, 2=browser SSO, 3=embedded
@@ -1259,7 +1325,7 @@ async fn open_authed(
         .clone()
         .ok_or("Not logged in")?;
     // Moodle throttles key requests (default 6 min); within that window the browser session from the last one is reused
-    let recent = state.last_autologin.lock().unwrap().map_or(false, |t| {
+    let recent = state.last_autologin.lock().unwrap().get(&s.id()).is_some_and( |t| {
         t.elapsed() < std::time::Duration::from_secs(6 * 60)
     });
     let mut target = url.clone();
@@ -1323,7 +1389,7 @@ async fn open_authed(
             match res {
                 Ok(u) => {
                     target = u;
-                    *state.last_autologin.lock().unwrap() = Some(std::time::Instant::now());
+                    state.last_autologin.lock().unwrap().insert(s.id(), std::time::Instant::now());
                 }
                 Err(e) => {
                     note = Some(format!(
@@ -1531,20 +1597,39 @@ fn request_install_permission(app: AppHandle) -> Result<(), String> {
     }
 }
 
-/// Restores the session from the OS keychain. Returns { site, token } or null.
+/// Restores the active account from the OS keychain. Returns { id, site, token, accounts: [{ id, site }] } or null.
 #[tauri::command]
-fn get_session(app: AppHandle, state: State<AppState>) -> Option<Session> {
+fn get_session(app: AppHandle, state: State<AppState>) -> Option<Value> {
     let mut g = state.session.lock().unwrap();
+    let all = Accounts::load(&app);
     if g.is_none() {
-        *g = secret::get(&app).and_then(|j| serde_json::from_str(&j).ok());
+        *g = all.current();
     }
-    g.clone()
+    let s = g.as_ref()?;
+    let accounts: Vec<Value> = all.list.iter().map(|a| serde_json::json!({ "id": a.id(), "site": a.site })).collect();
+    Some(serde_json::json!({ "id": s.id(), "site": s.site, "token": s.token, "accounts": accounts }))
 }
 
 #[tauri::command]
-fn logout(app: AppHandle, state: State<AppState>) {
-    *state.session.lock().unwrap() = None;
-    secret::del(&app);
+fn switch_account(app: AppHandle, state: State<AppState>, id: String) -> Result<(), String> {
+    let mut g = state.session.lock().unwrap();
+    let mut all = Accounts::load(&app);
+    if !all.select(&id) {
+        return Err("That account is no longer signed in".into());
+    }
+    all.save(&app);
+    *g = all.current();
+    Ok(())
+}
+
+/// Forgets one account. It is named, so that two failed calls reporting the same expired login remove only that one.
+#[tauri::command]
+fn logout(app: AppHandle, state: State<AppState>, id: String) {
+    let mut g = state.session.lock().unwrap();
+    let mut all = Accounts::load(&app);
+    all.remove(&id);
+    all.save(&app);
+    *g = all.current();
 }
 
 /// An error from a deep link handled before the login screen was listening, or null.
@@ -1630,6 +1715,7 @@ pub fn run() {
             login_password,
             ws_call,
             get_session,
+            switch_account,
             take_sso_error,
             logout,
             download_file,
@@ -1671,7 +1757,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{callback_matches, clean_name, clear_pending, normalize_site, part_path, parse_ver, read_pending, require_https, same_origin, save_pending, uploaded_itemid, OPENABLE};
+    use super::{callback_matches, clean_name, clear_pending, normalize_site, part_path, parse_ver, read_pending, require_https, same_origin, save_pending, uploaded_itemid, Accounts, Session, OPENABLE};
     #[test]
     fn site_address_cleanup() {
         for (typed, want) in [
@@ -1787,6 +1873,28 @@ mod tests {
         assert!(require_https("https://moodle.uni.edu").is_ok());
         assert!(require_https("http://moodle.uni.edu").is_err());
         assert!(require_https("ftp://moodle.uni.edu").is_err());
+    }
+    #[test]
+    fn accounts_switch_and_sign_out() {
+        let new = |site: &str, token: &str| Session { site: site.into(), token: token.into(), private_token: None };
+        // a login saved by 0.2.7 or earlier
+        let mut a = Accounts::parse(r#"{"site":"https://stem.edu","token":"t1","private_token":"p1"}"#);
+        let stem = a.current().unwrap().id();
+        a.add(new("https://erasmus.edu", "t2"));
+        let erasmus = a.current().unwrap().id();
+        assert_ne!(stem, erasmus);
+        a.add(new("https://stem.edu", "t1")); // signing in again is not a second account
+        assert_eq!((a.list.len(), a.active), (2, 0));
+        assert_eq!(a.current().unwrap().private_token.as_deref(), Some("p1"));
+        assert!(a.select(&erasmus) && !a.select("gone"));
+        let mut a = Accounts::parse(&serde_json::to_string(&a).unwrap());
+        assert_eq!(a.current().unwrap().id(), erasmus);
+        a.remove(&stem); // another account leaves: the active one stays
+        assert_eq!(a.current().unwrap().id(), erasmus);
+        a.remove(&stem); // twice does no harm
+        a.remove(&erasmus);
+        assert!(a.current().is_none());
+        assert!(Accounts::parse("garbage").list.is_empty());
     }
     #[cfg(not(target_os = "android"))]
     #[test]

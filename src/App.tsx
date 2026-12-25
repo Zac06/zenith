@@ -140,13 +140,25 @@ if (import.meta.env.DEV) {
   console.assert(swipeDir(150, true) === -1, "natural scrolling flips the swipe");
 }
 // Saved API answers, so courses that were already opened stay readable without a connection.
-const CACHE = "zenith:cache:";
+// Course ids repeat from one Moodle site to the next, so every account has its own.
+const CACHES = "zenith:cache:";
+let CACHE = CACHES;
+const scopeCache = (id: string) => {
+  CACHE = CACHES + id + ":";
+  // up to 0.2.7 there was one account and its answers had no id: they belong to the login found now
+  if (!api.isDemo()) for (const k of Object.keys(localStorage)) if (k.startsWith(CACHES) && !/^zenith:cache:[0-9a-f]{12}:/.test(k)) {
+    const v = localStorage.getItem(k)!; localStorage.removeItem(k);   // first, or a full storage has no room for the copy
+    try { localStorage.setItem(CACHE + k.slice(CACHES.length), v); } catch {}
+  }
+};
+const host = (site: string) => site.replace(/^https:\/\//, "");
+const accountName = (id: string): string | undefined => { try { return JSON.parse(localStorage.getItem(`${CACHES}${id}:info`) ?? "null")?.fullname; } catch { return undefined; } };
 const cacheGet = <T,>(k: string): T | undefined => { try { const v = localStorage.getItem(CACHE + k); return v === null ? undefined : JSON.parse(v) as T; } catch { return undefined; } };
 const cacheSet = (k: string, v: unknown) => {
   const s = JSON.stringify(v);
   try { localStorage.setItem(CACHE + k, s); } catch {
     // storage is full: drop the per-course answers (they refill as courses are opened) and try once more. shortcut: no LRU
-    for (const x of Object.keys(localStorage)) if (/^zenith:cache:(contents|assigns|html|forum):/.test(x)) localStorage.removeItem(x);
+    for (const x of Object.keys(localStorage)) if (/^zenith:cache:[0-9a-f]{12}:(contents|assigns|html|forum):/.test(x)) localStorage.removeItem(x);
     try { localStorage.setItem(CACHE + k, s); } catch {}
   }
 };
@@ -164,15 +176,24 @@ const absolutise = (html: string, base: string) => {
   });
   return doc.body.innerHTML;
 };
+// Everyone signed in: name first, then the server that account is on.
+const AccountList = ({ session, onAdd }: { session: api.Session; onAdd: () => void }) => (<>
+  {session.accounts.map((a) => {
+    const name = accountName(a.id), on = a.id === session.id;
+    return <button key={a.id} className={on ? "account on" : "account"} aria-current={on || undefined} onClick={() => { if (!on) void api.switchAccount(a.id); }}>
+      <span className="avatar">{initials(name ?? host(a.site))}</span><span className="grow"><b>{name ?? host(a.site)}</b>{name && <small>{host(a.site)}</small>}</span>{on && <Icon n="check" />}</button>;
+  })}
+  <button className="account" onClick={onAdd}><span className="avatar">+</span><span className="grow">Add an account</span></button>
+</>);
 const FILTERS: [api.Filter, string][] = [["all", "All"], ["inprogress", "In progress"], ["future", "Future"], ["past", "Ended"], ["favourites", "Favourites"], ["hidden", "Hidden"]];
 
-function Login({ onDone }: { onDone: () => void }) {
+function Login({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
   const [url, setUrl] = useState(""); const [site, setSite] = useState<{ site: string; config: any } | null>(null);
   const [user, setUser] = useState(""); const [pass, setPass] = useState(""); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
   useEffect(() => {
     api.takeSsoError().then((m) => { if (m) { setMsg(m); setBusy(false); } }).catch(() => {});
-    const a = listen("sso-complete", onDone); const b = listen<string>("sso-error", (e) => { setMsg(e.payload); setBusy(false); });
-    return () => { a.then((f) => f()); b.then((f) => f()); };
+    const b = listen<string>("sso-error", (e) => { setMsg(e.payload); setBusy(false); });
+    return () => { b.then((f) => f()); };
   }, []);
   const sso = site && (site.config.typeoflogin ?? 1) !== 1;
   const connect = async () => {
@@ -209,6 +230,7 @@ function Login({ onDone }: { onDone: () => void }) {
         {site && <button className="ghost" onClick={() => { setSite(null); setMsg(""); }}>Use a different site</button>}
         {msg && <p className="msg">{msg}</p>}
         {site && sso && msg && <button className="ghost" onClick={() => api.openExternal(`${site.site}/login/logout.php`)}>Browser says "guests are not allowed"? Reset its Moodle session</button>}
+        {onCancel && <button className="ghost" onClick={onCancel}>Cancel</button>}
       </div>
     </div>
   );
@@ -413,11 +435,11 @@ function CourseView({ c, site, token, dir, notify, onLink, onHtml, onForum, onCh
   useEffect(() => { const h = () => setMenu(null); window.addEventListener("click", h); return () => window.removeEventListener("click", h); }, []);
   // Saved under <course>/<activity>/<folder path>, so same-named files in different activities never overwrite each other
   const folderOf = (f: api.FileItem, group: number) => `${course}/${group}${f.filepath && f.filepath !== "/" ? f.filepath : ""}`;
-  const lastKey = "lastDoc:" + c.id; const [last, setLast] = useState(() => localStorage.getItem(lastKey));   // the document opened most recently in this course
+  const lastKey = "lastDoc:" + c.id; const [last, setLast] = useState(() => cacheGet<string>(lastKey));   // the document opened most recently in this course
   const getFile = async (f: api.FileItem, force = false, group = 0, open = true, quiet = false): Promise<string | undefined> => {   // quiet: a drag, which needs no messages while it works
     setMenu(null);
     const folder = group ? folderOf(f, group) : course, key = folder + "::" + f.filename;
-    if (open) { localStorage.setItem(lastKey, key); setLast(key); }
+    if (open) { cacheSet(lastKey, key); setLast(key); }
     if (dlBusy.current.has(key)) return;   // a second click while it downloads
     // a Moodle-hosted HTML resource is a page, not a bare file: show it in the app with its pictures and links intact.
     // "download only" still saves the raw file.
@@ -1068,7 +1090,7 @@ const PermRow = ({ title, desc, ok, grant }: { title: string; desc: string; ok: 
     {!ok && <button className="primary" onClick={grant}>Grant</button>}</div>);
 const INSTALL_PERM: [string, string] = ["Install updates", "Lets Zenith install a new version it has downloaded. Without it, updating stops with an error."];
 
-function Settings({ user, site, signOut, dir, pick, reset, mode, setMode, notify, theme, setTheme, contrast, setContrast, updateMode, setUpdateMode, checkNow, checking, canUpdate, accent, setAccent, assignPages, setAssignPages, internalLinks, setInternalLinks, middleDownload, setMiddleDownload, pickPalette, repaint }: { pickPalette: (m: Mode, id: string) => void; repaint: () => void; user: string; site: string; signOut: () => void; dir: string | null; pick: () => Promise<string | null>; reset: () => void; mode: api.DlMode; setMode: (m: api.DlMode) => void; notify: (m: string) => void; theme: Theme; setTheme: (t: Theme) => void; contrast: Contrast; setContrast: (c: Contrast) => void; updateMode: api.UpdateMode; setUpdateMode: (m: api.UpdateMode) => void; checkNow: () => void; checking: boolean; canUpdate: boolean; accent: string; setAccent: (a: string) => void; assignPages: boolean; setAssignPages: (v: boolean) => void; internalLinks: boolean; setInternalLinks: (v: boolean) => void; middleDownload: boolean; setMiddleDownload: (v: boolean) => void }) {
+function Settings({ accounts, signOut, dir, pick, reset, mode, setMode, notify, theme, setTheme, contrast, setContrast, updateMode, setUpdateMode, checkNow, checking, canUpdate, accent, setAccent, assignPages, setAssignPages, internalLinks, setInternalLinks, middleDownload, setMiddleDownload, pickPalette, repaint }: { pickPalette: (m: Mode, id: string) => void; repaint: () => void; accounts: React.ReactNode; signOut: () => void; dir: string | null; pick: () => Promise<string | null>; reset: () => void; mode: api.DlMode; setMode: (m: api.DlMode) => void; notify: (m: string) => void; theme: Theme; setTheme: (t: Theme) => void; contrast: Contrast; setContrast: (c: Contrast) => void; updateMode: api.UpdateMode; setUpdateMode: (m: api.UpdateMode) => void; checkNow: () => void; checking: boolean; canUpdate: boolean; accent: string; setAccent: (a: string) => void; assignPages: boolean; setAssignPages: (v: boolean) => void; internalLinks: boolean; setInternalLinks: (v: boolean) => void; middleDownload: boolean; setMiddleDownload: (v: boolean) => void }) {
   const [tab, setTab] = useState<(typeof SETTINGS_TABS)[number][0]>("general");
   const perm = useInstallPerm();
   const upload = async (file?: File) => {
@@ -1102,8 +1124,9 @@ function Settings({ user, site, signOut, dir, pick, reset, mode, setMode, notify
       <div className="tabs">{SETTINGS_TABS.filter(([k]) => k !== "permissions" || perm !== null).map(([k, l]) => <button key={k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)}>{l}</button>)}</div>
       {tab === "general" && (<>
       <section className="sec only-phone">
-        <div className="sechead static">Account</div>
-        <div className="setrow"><div className="grow"><b>{user}</b><small>{site}</small></div><button className="btn danger" onClick={signOut}>Sign out</button></div>
+        <div className="sechead static">Accounts</div>
+        {accounts}
+        <div className="setrow"><div className="grow muted">Leaves only the account in use. The others stay signed in.</div><button className="btn danger" onClick={signOut}>Sign out</button></div>
       </section>
       <section className="sec">
         <div className="sechead static">Updates</div>
@@ -1286,7 +1309,7 @@ export default function App() {
   const open_ = stack[stack.length - 1] ?? null;
   const [dir, setDir] = useState<string | null>(null); const [toast, setToast] = useState("");
   useEffect(() => { api.downloadDir().then(setDir).catch(() => {}); }, []);
-  const [note, setNote] = useState("");   // auto-login warnings must survive the app being backgrounded for the browser
+  const [note, setNote] = useState(() => { const n = sessionStorage.getItem("note") ?? ""; sessionStorage.removeItem("note"); return n; });   // auto-login warnings must survive the app being backgrounded for the browser
   const [offline, setOffline] = useState(api.isOffline());
   const offlineRef = useRef(offline); offlineRef.current = offline;
   const [tick, setTick] = useState(0);   // bumped when the connection comes back, to reload what was served from the cache
@@ -1394,7 +1417,10 @@ export default function App() {
     return () => { live = false; clearInterval(t); window.removeEventListener("online", check); window.removeEventListener("offline", off); window.removeEventListener("focus", check); };
   }, []);
   useEffect(() => { const un = listen<{ id: string; done: number; total: number | null }>("download-progress", (e) => setDl((cur) => (cur && cur.id === e.payload.id ? { ...cur, done: e.payload.done, total: e.payload.total } : cur))); return () => { un.then((f) => f()); }; }, []);
-  const refresh = () => api.getSession().then(setSession);
+  const [adding, setAdding] = useState(false);
+  const refresh = () => api.getSession().then((s) => { if (s) scopeCache(s.id); setSession(s); });
+  // Here and not in Login: the browser can finish after the login screen was cancelled, and the new account is active by then.
+  useEffect(() => { const un = listen("sso-complete", () => location.reload()); return () => { un.then((f) => f()); }; }, []);
   useEffect(() => { refresh(); }, []);
   useEffect(() => { api.setNoteHandler(setNote); }, []);
   useEffect(() => { if (session && info) api.enrolledCourses(info.userid).then((l) => setEnrolledIds(new Set(l.map((c) => c.id)))).catch(() => {}); }, [session, info]);
@@ -1475,6 +1501,8 @@ export default function App() {
     const t = setInterval(() => void checkForUpdate(false), 6 * 3600 * 1000);
     return () => clearInterval(t);
   }, [updateMode, canSelfUpdate]);
+  const signOut = () => void api.logout(session!.id, cacheClear);
+  const expired = () => { sessionStorage.setItem("note", `Your login for ${host(session!.site)} has expired. Add that account again to use it.`); signOut(); };
   const [filter, setFilter] = useState<api.Filter>("all"); const [menu, setMenu] = useState<number | null>(null); const [loading, setLoading] = useState(false);
   const loadSeq = useRef(0);
   const load = useCallback((f: api.Filter) => {
@@ -1486,12 +1514,12 @@ export default function App() {
       .then((cs) => { if (stale()) return; setCourses(cs); cacheSet("courses:" + f, cs); setOffline(false); })
       .catch((e) => {
         if (stale()) return;
-        if (authError(e)) { api.logout(); setSession(null); cacheClear(); setCourses([]); }
+        if (authError(e)) expired();
         else if (cached) { setCourses(cached); setOffline(true); }
         else notify("Couldn't load courses: " + e);
       })
       .finally(() => { if (!stale()) setLoading(false); });
-  }, [notify]);
+  }, [notify, session]);
   useEffect(() => { if (session) load(filter); }, [session, filter, tick]);
   useEffect(() => {
     if (!session) return;
@@ -1499,7 +1527,7 @@ export default function App() {
     if (api.isOffline() && cached) { setInfo(cached); return; }
     api.siteInfo().then((i) => { setInfo(i); cacheSet("info", i); })
       .catch((e) => {
-        if (authError(e)) { api.logout(); setSession(null); setInfo(null); cacheClear(); }
+        if (authError(e)) expired();
         else { setOffline(true); if (cached) setInfo(cached); }
       });
   }, [session]);
@@ -1574,11 +1602,12 @@ export default function App() {
     const f = (e: KeyboardEvent) => { if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r")) { e.preventDefault(); refreshRef.current(); } };
     window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f);
   }, []);
-  const signOut = () => api.logout().then(() => { viewKey.current = ""; restoringView.current = false; hidx.current = 0; hmax.current = 0; clear(); cacheClear(); setOverlay(null); setInfo(null); setCourses([]); refresh(); });
   if (session === undefined) return null;
   if (!session) return setup
     ? <Setup theme={theme} setTheme={setTheme} contrast={contrast} setContrast={setContrast} accent={accent} setAccent={setAccent} onDone={finishSetup} />
-    : <Login onDone={refresh} />;
+    : <Login onDone={() => location.reload()} />;
+  if (adding) return <Login onDone={() => location.reload()} onCancel={() => setAdding(false)} />;
+  const name = info?.fullname ?? accountName(session.id);
   const refreshBtn = <button className={spin ? "icon spin" : "icon"} title="Refresh (F5)" aria-label="Refresh" onClick={doRefresh}><Icon n="refresh" /></button>;
   const shown = courses.filter((c) => c.fullname.toLowerCase().includes(q.toLowerCase()));
   return (
@@ -1592,8 +1621,9 @@ export default function App() {
           <button className={settingsOpen ? "on" : ""} onClick={() => { setSettingsOpen(true); setExplore(false); setMessagesOpen(false); setOverlay(null); clear(); }}><Icon n="sliders" />Settings</button>
         </nav>
         <div className="grow" />
-        <div className="user"><div className="avatar">{initials(info?.fullname ?? "?")}</div><span className="grow">{info?.fullname}</span>
+        <div className="user"><button className="account" title="Switch account" popoverTarget="accounts"><span className="avatar">{initials(name ?? "?")}</span><span className="grow"><b>{name}</b><small>{host(session.site).replace(/\./g, ".\u200b")}</small></span></button>
           <button className="icon" title="Sign out" onClick={signOut}><Icon n="out" /></button></div>
+        <div id="accounts" popover="auto" className="menu"><AccountList session={session} onAdd={() => setAdding(true)} /></div>
       </aside>
       <main key={rk}>
         {note && <div className="offline" role="alert"><Icon n="lock" s={16} /><span className="grow">{note}</span><button className="icon" title="Dismiss" onClick={() => setNote("")}><Icon n="x" s={16} /></button></div>}
@@ -1622,7 +1652,7 @@ export default function App() {
           <Explore site={session.site} token={session.token} enrolled={enrolledIds} notify={notify} onLink={handleLink}
             onJoined={(c) => { setExplore(false); setStack([c]); setEnrolledIds((s) => new Set(s).add(c.id)); load(filter); }} />
         ) : settingsOpen ? (
-          <Settings user={info?.fullname ?? ""} site={info?.sitename ?? ""} signOut={signOut} dir={dir} pick={pick} reset={resetDir} mode={dlMode} setMode={changeMode} notify={notify} theme={theme} setTheme={setTheme} contrast={contrast} setContrast={setContrast}
+          <Settings accounts={<AccountList session={session} onAdd={() => setAdding(true)} />} signOut={signOut} dir={dir} pick={pick} reset={resetDir} mode={dlMode} setMode={changeMode} notify={notify} theme={theme} setTheme={setTheme} contrast={contrast} setContrast={setContrast}
             updateMode={updateMode} setUpdateMode={setUpdateMode} checkNow={() => void checkForUpdate(true)} checking={updatePhase === "checking"} canUpdate={canSelfUpdate} accent={accent} setAccent={setAccent}
             assignPages={assignPages} setAssignPages={changeAssignPages} internalLinks={internalLinks} setInternalLinks={changeInternalLinks}
             middleDownload={middleDownload} setMiddleDownload={changeMiddleDownload} pickPalette={pickPalette} repaint={repaint} />
