@@ -3,6 +3,7 @@
 import type { Course, Section, Assign, SearchCourse } from "./api";
 
 const SITE = "https://moodle.example.edu";
+const ACCOUNTS = [{ id: "000000000000", site: SITE }, { id: "000000000001", site: "https://erasmus.example.edu" }];
 const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
 const shuffle = <T,>(a: T[]) => a.map((x) => [Math.random(), x] as const).sort((p, q) => p[0] - q[0]).map((p) => p[1]);
 const now = Math.floor(Date.now() / 1000), DAY = 86400;
@@ -98,7 +99,8 @@ let user: string | undefined;
 
 export const fake = async (cmd: string, args: any): Promise<unknown> => {
   switch (cmd) {
-    case "get_session": return { site: SITE, token: "screenshot-mode" };
+    case "get_session": return { ...(ACCOUNTS.find((a) => a.id === sessionStorage.getItem("demoAccount")) ?? ACCOUNTS[0]), token: "screenshot-mode", accounts: ACCOUNTS };
+    case "switch_account": return sessionStorage.setItem("demoAccount", args.id);
     case "ws_call": return ws(args.function, args.params);
     case "download_file": return { path: "", reused: false };
     case "upload_draft_file": return 0;

@@ -25,6 +25,7 @@ Codebase documentation: <https://deepwiki.com/Zac06/zenith> (generated from this
 ## Features
 
 - **Connect to any Moodle site** by entering its address.
+- **Several accounts**: stay signed in to more than one Moodle site and switch from the sidebar (on phones, Settings → Accounts). Each shows your full name and its server, and keeps its own saved pages.
 - **Single sign-on (SSO)**: the login opens your institution's own login page in the system browser (Shibboleth, CAS, SAML, OAuth2, Microsoft/Google...). The app then receives the session token through a `zenith://` deep link. Sites that use plain username/password login are supported too.
 - **Courses** with filters (All, In progress, Future, Ended, Favourites, Hidden), search, progress bars, course images (with a generated gradient fallback), and a per-card menu to favourite, hide or unhide a course.
 - **Course contents**: sections, resources, folders and links. Forums list their latest posts; replies open in the browser.
@@ -33,6 +34,7 @@ Codebase documentation: <https://deepwiki.com/Zac06/zenith> (generated from this
 - **Downloads**: files are saved to `Downloads/Zenith` (or a folder you choose in Settings), organised by course, and opened with the system default application. On Android they stay in the app's own storage and open in the app you pick. You choose whether to re-download only when Moodle's copy is newer (default), always reuse the saved copy, or always download again. On the desktop, drag a file from a course, an assignment or the saved list onto another app or folder to copy it there.
 - **Palettes**: 52 light and dark ones, from Zenith's own to Catppuccin, Dracula, Nord, Tokyo Night, Gruvbox, Solarized and Rosé Pine, an accent colour, or your own from a JSON file (see [below](#your-own-palette)).
 - **Settings**: theme (system, light, dark), palettes, high contrast, download folder and behaviour, and a list of the files Zenith saved, which you can delete per file, per course or all at once.
+- **Languages**: English and Italian, following your device or chosen in Settings → General. Zenith also asks Moodle for that language, so course names and Moodle's messages match where the site supports it. To add one, copy [`src/it.ts`](src/it.ts) and list it in [`src/i18n.ts`](src/i18n.ts).
 - **Links**: course links open inside the app; other links open in your browser, already logged in when the site allows it.
 - **Updates:** desktop builds install signed updates in-app (AppImage, Linux `.deb`/`.rpm`, Windows, macOS); Android hands the APK to the system installer. Settings → Updates chooses automatic, ask, or manual.
 - **Android**: the same app on phones and tablets, with a bottom navigation bar on phones, the Android back button, and a launcher icon that matches the desktop app.
@@ -204,7 +206,7 @@ zenith/
 | `screenshot_mode`        | True with `--screenshot`: the UI shows invented data        |
 | `check_update`           | Compare the latest GitHub release with the running version  |
 | `can_self_update` / `download_update` / `install_update` | Android APK update support (desktop updates use the updater plugin) |
-| `get_session` / `logout` | Restore or clear the session in the OS keychain             |
+| `get_session` / `switch_account` / `logout` | Restore the active account, change it, or forget one (OS keychain) |
 
 ## Known limitations
 
