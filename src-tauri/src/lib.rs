@@ -292,6 +292,13 @@ fn store(app: &AppHandle, session: Session) {
     let mut active = state.session.lock().unwrap();
     // read from the secret: a login link can start the app, before anything else has loaded the accounts
     let mut all = Accounts::load(app);
+    if let Some(old) = all.current() {
+        // files saved up to 0.2.7 don't say which site they came from: it was the only account there was
+        let _lock = MANIFEST.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = load_manifest(app);
+        m.iter_mut().filter(|e| e.site.is_empty()).for_each(|e| e.site = old.site.clone());
+        save_manifest(app, &m);
+    }
     all.add(session);
     all.save(app);
     *active = all.current();
@@ -556,6 +563,22 @@ struct DlEntry {
     name: String,
     size: u64,
     at: u64,
+    /// The Moodle site it came from; empty for files saved up to 0.2.7, until `store` fills it in.
+    #[serde(default)]
+    site: String,
+}
+/// Where a file goes: <dir>/<parts>/<file>, or <dir>/<site>/<parts>/<file> if another site's file already has that
+/// place, since two sites can use the same course name and activity number.
+fn place_for(m: &[DlEntry], dir: &std::path::Path, site: &str, parts: &[String], file: &str) -> std::path::PathBuf {
+    let under = |mut p: std::path::PathBuf| {
+        p.extend(parts);
+        p.join(file)
+    };
+    let usual = under(dir.to_path_buf());
+    let own = under(dir.join(clean_name(site.trim_start_matches("https://"))));
+    let saved_by = |p: &std::path::Path| m.iter().find(|e| std::path::Path::new(&e.path) == p).map(|e| e.site.as_str());
+    let taken = saved_by(&usual).map_or(false, |s| !s.is_empty() && s != site);
+    if taken || saved_by(&own) == Some(site) { own } else { usual }
 }
 
 fn manifest_path(app: &AppHandle) -> Option<std::path::PathBuf> {
@@ -636,7 +659,7 @@ fn now_secs() -> u64 {
 }
 
 /// Records a saved file. `only_new` keeps the original date when a copy was already on disk.
-fn track(app: &AppHandle, path: &str, course: &str, name: &str, only_new: bool) {
+fn track(app: &AppHandle, path: &str, site: &str, course: &str, name: &str, only_new: bool) {
     let _lock = MANIFEST.lock().unwrap_or_else(|e| e.into_inner());
     let mut m = load_manifest(app);
     if only_new && m.iter().any(|e| e.path == path) {
@@ -650,6 +673,7 @@ fn track(app: &AppHandle, path: &str, course: &str, name: &str, only_new: bool) 
         name: name.to_string(),
         size,
         at: now_secs(),
+        site: site.to_string(),
     });
     save_manifest(app, &m);
 }
@@ -892,7 +916,7 @@ async fn download_file(
     }
     // empty dir = the default folder; a non-empty one must be the folder chosen in Settings, so a page cannot
     // write anywhere it likes
-    let mut path = if dir.trim().is_empty() {
+    let base = if dir.trim().is_empty() {
         default_dir(&app)?
     } else if chosen_dir(&app).as_deref() == Some(std::path::Path::new(&dir)) {
         std::path::PathBuf::from(dir)
@@ -900,13 +924,17 @@ async fn download_file(
         return Err("Refusing to save to a folder that was not chosen in Settings".into());
     };
     // "Course/12" = a folder per course and per activity, so same-named files in different activities don't collide
-    let parts: Vec<String> = subdir.split('/').map(clean_name).filter(|x| !x.is_empty()).collect();
+    let mut parts: Vec<String> = subdir.split('/').map(clean_name).filter(|x| !x.is_empty()).collect();
     if parts.is_empty() {
-        path.push("Moodle");
+        parts.push("Moodle".into());
     }
-    path.extend(parts);
-    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-    path.push(clean_name(&filename));
+    let path = {
+        let _lock = MANIFEST.lock().unwrap_or_else(|e| e.into_inner());
+        place_for(&load_manifest(&app), &base, &s.site, &parts, &clean_name(&filename))
+    };
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
     let p = path.to_string_lossy().to_string();
 
     if path.is_file() && mode != "always" && !force.unwrap_or(false) {
@@ -920,7 +948,7 @@ async fn download_file(
             });
         if up_to_date {
             // adopt a saved copy we don't track yet, so it can be re-downloaded or cleared later
-            track(&app, &p, &subdir, &filename, true);
+            track(&app, &p, &s.site, &subdir, &filename, true);
             if open { open_saved(&app, &p)?; }
             return Ok(serde_json::json!({ "path": p, "reused": true }));
         }
@@ -942,7 +970,7 @@ async fn download_file(
         Err(e) => {
             // without a connection, a copy saved earlier is still useful
             if path.is_file() {
-                track(&app, &p, &subdir, &filename, true);
+                track(&app, &p, &s.site, &subdir, &filename, true);
                 if open { open_saved(&app, &p)?; }
                 return Ok(serde_json::json!({ "path": p, "reused": true }));
             }
@@ -1007,7 +1035,7 @@ async fn download_file(
     emit_progress(&app, &id, done, total);
 
     // remember what we saved, so "clear downloads" only ever touches our own files
-    track(&app, &p, &subdir, &filename, false);
+    track(&app, &p, &s.site, &subdir, &filename, false);
 
     if open { open_saved(&app, &p)?; }
     Ok(serde_json::json!({ "path": p, "reused": false }))
@@ -1757,7 +1785,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{callback_matches, clean_name, clear_pending, normalize_site, part_path, parse_ver, read_pending, require_https, same_origin, save_pending, uploaded_itemid, Accounts, Session, OPENABLE};
+    use super::{callback_matches, clean_name, clear_pending, normalize_site, part_path, parse_ver, read_pending, require_https, same_origin, save_pending, uploaded_itemid, place_for, Accounts, DlEntry, Session, OPENABLE};
     #[test]
     fn site_address_cleanup() {
         for (typed, want) in [
@@ -1797,6 +1825,22 @@ mod tests {
         assert_eq!(clean_name("a. "), "a");
         assert_eq!(clean_name(".."), "_");
         assert_eq!(clean_name("a/b:c"), "a_b_c");
+    }
+    #[test]
+    fn sites_do_not_share_saved_files() {
+        let (dir, parts) = (std::path::Path::new("/d"), ["NET".to_string(), "1".to_string()]);
+        let entry = |path: &str, site: &str| DlEntry { path: path.into(), course: "NET/1".into(), name: "a.pdf".into(), size: 1, at: 1, site: site.into() };
+        let at = |m: &[DlEntry], site| place_for(m, dir, site, &parts, "a.pdf");
+        let (usual, own) = (dir.join("NET/1/a.pdf"), dir.join("b.edu_x/NET/1/a.pdf"));
+        assert_eq!(at(&[], "https://a.edu"), usual);
+        let mut m = vec![entry("/d/NET/1/a.pdf", "https://a.edu")];
+        assert_eq!(at(&m, "https://a.edu"), usual);
+        assert_eq!(at(&m, "https://b.edu/x"), own);
+        m[0] = entry("/d/b.edu_x/NET/1/a.pdf", "https://b.edu/x"); // still found after the other site's copy is deleted
+        assert_eq!(at(&m, "https://b.edu/x"), own);
+        // a list written by 0.2.7 has no site, and its files are still found
+        let old: Vec<DlEntry> = serde_json::from_str(r#"[{"path":"/d/NET/1/a.pdf","course":"NET/1","name":"a.pdf","size":1,"at":1}]"#).unwrap();
+        assert_eq!(at(&old, "https://a.edu"), usual);
     }
     #[test]
     fn each_transfer_gets_its_own_part_file() {

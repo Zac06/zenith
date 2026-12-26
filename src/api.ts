@@ -67,7 +67,7 @@ export type CourseModule = { id: number; course: number; name: string; modname: 
 export const courseModule = async (cmid: number) =>
   (await ws<{ cm: CourseModule }>("core_course_get_course_module", { cmid: String(cmid) })).cm;
 export type DlMode = "updated" | "reuse" | "always";
-export type DlEntry = { path: string; course: string; name: string; size: number; at: number };
+export type DlEntry = { path: string; course: string; name: string; size: number; at: number; site: string };
 export const download = (id: string, url: string, dir: string, subdir: string, filename: string, mode: DlMode, modified?: number, force = false, open = true) =>
   invoke<{ path: string; reused: boolean }>("download_file", { id, url, dir, subdir, filename, mode, modified: modified ?? null, force, open });
 export const defaultDownloadDir = () => invoke<string>("default_download_dir");

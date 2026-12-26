@@ -431,7 +431,7 @@ function CourseView({ c, site, token, dir, notify, onLink, onHtml, onForum, onCh
   }, [c.id]);
   const [saved, setSaved] = useState<Map<string, string>>(new Map()); const [menu, setMenu] = useState<{ f: api.FileItem; g: number; path?: string; x: number; y: number } | null>(null);
   const dlBusy = useRef(new Set<string>());
-  const refreshSaved = () => api.listDownloads().then((l) => setSaved(new Map(l.map((e) => [e.course + "::" + e.name, e.path])))).catch(() => {});
+  const refreshSaved = () => api.listDownloads().then((l) => setSaved(new Map(l.filter((e) => !e.site || e.site === site).map((e) => [e.course + "::" + e.name, e.path])))).catch(() => {});
   useEffect(() => { refreshSaved(); }, []);
   useEffect(() => { const h = () => setMenu(null); window.addEventListener("click", h); return () => window.removeEventListener("click", h); }, []);
   // Saved under <course>/<activity>/<folder path>, so same-named files in different activities never overwrite each other
